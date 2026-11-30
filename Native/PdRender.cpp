@@ -245,6 +245,19 @@ extern "C" __declspec(dllexport) void PdSetFlatHoverFix(int on) { g_noHoverFix =
 // a ogni immagine (letto un'immagine dopo, senza fermare la scheda video), per vedere quali immagini cambiano aspetto.
 static bool g_hoverSkipMode = true; static long g_hoverFaroSkip = 0;
 extern "C" __declspec(dllexport) void PdSetFlatHoverSkip(int on) { g_hoverSkipMode = on != 0; }
+// voce 315: con la 304 la nuvola al faro si saltava se il faro arrivava dopo meno di 60 disegni di Revit (passaggio del
+// mouse), ma anche nei ridisegni interi il faro arriva spesso presto (diario del 30/11: 20 immagini su 20 saltate erano
+// ridisegni interi, 500+ disegni): la scena tenuta da Revit restava senza nuvola e al passaggio del mouse spariva.
+// Diario: nel passaggio del mouse il faro e' quasi sempre in fondo alla scena (meno di 5 disegni dopo), nei ridisegni
+// interi ne seguono centinaia. Ora al faro la decisione si rimanda: se dopo il faro Revit fa altri FaroLateDraws disegni
+// nella scena, la nuvola si disegna li' (con la camera e lo stato di profondita' del faro); se la scena finisce prima,
+// era un passaggio del mouse e la scena tenuta ha gia' la nuvola. Opzione: PdSetFaroLate.
+static bool g_faroLateOn = true; static bool g_faroPend = false, g_faroLateNow = false; static float g_faroPendCam[32];
+static ID3D11DepthStencilState* g_faroPendDss = nullptr; static UINT g_faroPendRef = 0;
+static long g_faroLate = 0, g_faroPendDrop = 0;
+static const long FaroLateDraws = 5;
+extern "C" __declspec(dllexport) void PdSetFaroLate(int on) { g_faroLateOn = on != 0; }
+static void FaroPendClear() { g_faroPend = false; if (g_faroPendDss) { g_faroPendDss->Release(); g_faroPendDss = nullptr; } }
 // voce 304 (c): sezione lenta a comparire (5,7 s con «matrice non pronta» dopo il cambio di vista): se la prima ricerca
 // non trovava la matrice, la si ripeteva solo un segnale ogni 30, e in una vista ferma il segnale arriva ogni 0,7 s.
 // Ora, dopo un cambio di vista, si riprova a ogni segnale per i primi 20 tentativi, poi uno ogni 5.
@@ -2187,6 +2200,12 @@ static void DrawFaro(ID3D11DeviceContext* c)
         // scena tenuta contiene gia' la nuvola sotto i riempimenti, non si ridisegna
         bool hoverSkip = g_hoverSkipMode && !g_noHoverFix && g_faroSameCam && g_bigSceneGen == g_viewGen && g_sceneFirst == 0 && g_sceneDraws > 1 && g_sceneDraws < HoverSceneMax;
         if (hoverSkip) g_hoverFaroSkip++;
+        if (hoverSkip && g_faroLateOn)
+        {   // voce 315: si decide piu' avanti (FaroLate)
+            FaroPendClear();
+            g_faroPend = true; memcpy(g_faroPendCam, cam, sizeof(cam));
+            if (rd && !g_noFaroDss) { g_faroPendDss = rd; rd->AddRef(); g_faroPendRef = rref; }
+        }
         bool ok = hoverSkip ? false : DrawAtPresent(g_fbSwap, cam, ds, nullptr);
         g_faroDss = nullptr;
         if (rd) rd->Release();
@@ -2196,6 +2215,31 @@ static void DrawFaro(ID3D11DeviceContext* c)
         if (g_trRec) TrPut(ok ? " NUVOLA-AL-FARO" : hoverSkip ? " NUVOLA-AL-FARO-SALTATA" : " NUVOLA-AL-FARO-NON-RIUSCITA");
     }
     if (rt) rt->Release(); if (ds) ds->Release();
+}
+// voce 315: nuvola del faro rimandato, disegnata quando la scena risulta un ridisegno intero
+static void FaroLate(ID3D11DeviceContext* c)
+{
+    float cam[32]; memcpy(cam, g_faroPendCam, sizeof(cam));
+    ID3D11DepthStencilState* pd = g_faroPendDss; UINT pref = g_faroPendRef; g_faroPendDss = nullptr; g_faroPend = false;
+    if (FaroMode() && !g_faroDrawn && !g_inOurDraw && g_shaderOn && !g_ready.empty() && g_hasRef && g_refGen == g_viewGen)
+    {
+        ID3D11RenderTargetView* rt = nullptr; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(1, &rt, &ds);
+        bool same = false;
+        if (rt) { ID3D11Resource* r = nullptr; rt->GetResource(&r); same = r && (void*)r == g_sceneRes; if (r) r->Release(); }
+        if (rt && ds && same)
+        {
+            SavedState st; st.Save(c, true);
+            g_uiRtv = rt; g_drawSrc = 4; g_noDepth = false;
+            if (pd) { g_faroDss = pd; g_faroDssRef = pref; }
+            bool ok = DrawAtPresent(g_fbSwap, cam, ds, nullptr);
+            g_faroDss = nullptr; g_uiRtv = nullptr;
+            st.Restore(c);
+            if (ok) { g_faroDrawn = true; g_faroDraws++; g_faroLate++; g_faroLateNow = true; } else g_faroFail++;
+            if (g_trRec) TrPut(ok ? " NUVOLA-AL-FARO-RIMANDATA" : " NUVOLA-AL-FARO-RIMANDATA-NON-RIUSCITA");
+        }
+        if (rt) rt->Release(); if (ds) ds->Release();
+    }
+    if (pd) pd->Release();
 }
 static void BeaconDzDisarm() { g_bcnDzArm = false; if (g_bcnDzRef) { g_bcnDzRef->Release(); g_bcnDzRef = nullptr; } g_bcnDzSrc = nullptr; }
 static bool BeaconSeen(ID3D11DeviceContext* c, UINT count, UINT inst, const char* kind)
@@ -3057,6 +3101,10 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         _snprintf_s(msg + L, cap - L, _TRUNCATE, "; profondita' dall'ultima immagine completa (voce 314): %s, copie %ld, disegnata in %ld immagini col faro, non riuscita %ld%s",
             g_rpOn ? "accesa" : "spenta", g_rpCopies, g_rpDraws, g_rpFail, g_rpShFailed ? ", shader non compilato" : "");
         g_rpCopies = g_rpDraws = g_rpFail = 0;
+        L = strlen(msg);
+        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; pianta/sezione, faro presto nella scena (voce 315): %s, nuvola disegnata dopo altri %ld disegni di Revit %ld volte, lasciata alla scena tenuta (passaggio del mouse) %ld volte",
+            g_faroLateOn ? "decisione rimandata" : "spento", FaroLateDraws, g_faroLate, g_faroPendDrop);
+        g_faroLate = g_faroPendDrop = 0;
         g_bcnFull = g_bcnInt = 0; g_bcnHidden = 0; g_bcnAgree = g_bcnCompared = g_bcnUsed = 0; g_bcnDepthCopies = g_bcnDepthMissing = g_bcnStill = 0; g_bcnZFound = g_bcnZEst = g_bcnZNone = g_bcnZRej = 0; g_bcnZFlat = 0;
     }
     if (g_trDone && g_trBuf[0])
@@ -3217,6 +3265,7 @@ static void SceneHit(ID3D11DeviceContext* c)
 {
     if (!g_sceneBound || g_inOurDraw) return;
     g_sceneDrawn = true;
+    if (g_faroPend && g_sceneFaroAt >= 0 && g_sceneDraws - g_sceneFaroAt >= FaroLateDraws) FaroLate(c);   // voce 315
     if (g_bakRestored) { g_bakLate++; g_bakRestored = false; }   // voce 303: copia rimessa ma Revit disegna ancora nella scena
     if (g_sceneDraws++ != 0) return;
     g_sceneFirst = g_drawSeq - g_imgStart; g_sceneScOn = 0; g_sceneSc = D3D11_RECT{};
@@ -3272,12 +3321,14 @@ static void SceneImageLog()
         if (g_bakArm && g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneSegEnd(cx); if (cx) cx->Release(); }   // voce 303
         if (!g_faroDrawn && HoverImage() && g_sceneDrawn) g_hoverSkip++;
         if (g_sceneDraws >= HoverSceneMax) g_bigSceneGen = g_viewGen;
-        const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroDrawn ? "al_faro" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverImage() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
+        if (g_faroPend) g_faroPendDrop++;   // voce 315: scena finita poco dopo il faro, passaggio del mouse
+        const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverImage() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
         if (!g_faroDrawn && g_sceneDraws > 0) { if (g_sceneScOn) g_scenePartNoFaro++; else g_sceneFullNoFaro++; }
         FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s",
            how, g_sceneDraws, g_sceneFirst, g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente", g_sceneScOn, (long)g_sceneSc.left, (long)g_sceneSc.top, (long)g_sceneSc.right, (long)g_sceneSc.bottom, g_drawSeq - g_imgStart, g_colPrev);
     }
     g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1; g_bakArm = false; g_bakRestored = false;
+    FaroPendClear(); g_faroLateNow = false;   // voce 315
 }
 static void STDMETHODCALLTYPE HookRealDI(ID3D11DeviceContext* c, UINT a, UINT b, INT d) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, 0, "indicizzato"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDI(c, a, b, d); }
 static void STDMETHODCALLTYPE HookRealD(ID3D11DeviceContext* c, UINT a, UINT b) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } { if (BeaconSeen(c, a, 0, "semplice")) { HkAdd(0, t0); return; } } Marker(c, a); Capture(c); HkAdd(0, t0); g_realD(c, a, b); }

@@ -2095,3 +2095,18 @@ Ottava tornata (28/10/2026): octree
      (spenta). La qualita' entra nelle chiavi delle parti in memoria e dei file su disco (cambiarla rifa' la mesh).
      Registro [Mesh]: dettaglio ed elementi piccoli saltati. Nessuna modifica sposta nuvola o modello: decidono solo chi
      copre chi. Vanno ricompilati il plugin (C#) e PdRender.dll, poi riavvio di Revit.
+
+315) Pianta e sezione: nuvola che spariva al passaggio del mouse o alla selezione (registro e diario del 30/11,
+     10:21-10:22, change 314). Con la 304, al faro la nuvola non si disegnava se il faro arrivava dopo meno di 60
+     disegni di Revit nella scena (si pensava a un passaggio del mouse, con la scena tenuta che contiene gia' la nuvola).
+     Nel diario pero' tutte le 20 immagini saltate cosi' erano ridisegni interi (500-1500 disegni, faro dopo 16-58):
+     la nuvola veniva disegnata solo al Present sopra tutto («ripiego_sopra_tutto») e la scena tenuta da Revit restava
+     senza nuvola, quindi nei passaggi del mouse successivi spariva (colore al centro 255 = bianco invece di ~187). Dagli
+     ultimi 4000 immagini del diario: nel passaggio del mouse il faro e' quasi sempre in fondo alla scena (meno di 5
+     disegni dopo, 554 su 634), nei ridisegni interi ne seguono decine o centinaia. Ora al faro la scelta si rimanda: se
+     Revit fa altri 5 disegni nella scena, la nuvola si disegna li' (con la camera e lo stato di profondita' del faro,
+     nella stessa immagine della scena); se l'immagine finisce prima, era un passaggio del mouse e non si ridisegna.
+     Diario: «al_faro_rimandato»; rapporto DirectX: «faro presto nella scena: nuvola disegnata dopo altri 5 disegni N
+     volte, lasciata alla scena tenuta M volte». Opzione in Avanzate «In pianta e sezione: decidi dopo il faro se e'
+     passaggio del mouse» (accesa; PdSetFaroLate). Nella scena la nuvola finisce sotto i disegni di Revit che vengono
+     dopo, come al faro, tranne quei 5. Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
