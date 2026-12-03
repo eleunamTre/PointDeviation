@@ -163,16 +163,30 @@ namespace PointDeviation
     }
 
     /// <summary>Passa alla vista dell'analisi (calcola le distanze se mancano).</summary>
-    [Transaction(TransactionMode.ReadOnly)]
+    [Transaction(TransactionMode.Manual)]   // voce 320: puo' riaccendere la nuvola nella vista
     public class ShowAnalysisCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             // interruttore: con l'analisi visibile torna alla visualizzazione di prima (RGB o quota), altrimenti la mostra
-            return CmdHelper.Run(commandData.Application, ref message, () =>
+            UIApplication app = commandData.Application;
+            return CmdHelper.Run(app, ref message, () =>
             {
                 DeviationSettings s = DeviationController.Current;
-                CmdHelper.SetDisplay(s.Display == DisplayMode.Discrepanze ? s.LastViewMode : DisplayMode.Discrepanze);
+                bool show = s.Display != DisplayMode.Discrepanze;
+                // voce 320: «Mostra analisi» con la nuvola spenta nella vista la riaccende (come «Mostra nuvole»);
+                // «Nascondi analisi» torna solo alla visualizzazione di prima, senza toccare la visibilita'
+                if (show && !AdvancedSettings.Current.NoShowCloudWithAnalysis)
+                {
+                    DocumentData d = DeviationController.ActiveData;
+                    UIDocument uidoc = app.ActiveUIDocument;
+                    if (d != null && uidoc != null && d.HasCloud && DeviationController.ShowAllInView(uidoc.Document, uidoc.ActiveView, d))
+                    {
+                        Log.Write("Visibilità", "«Mostra analisi»: nuvola accesa nella vista «" + uidoc.ActiveView.Name + "» (voce 320)");
+                        App.UpdateCloudToggle(uidoc.Document);
+                    }
+                }
+                CmdHelper.SetDisplay(show ? DisplayMode.Discrepanze : s.LastViewMode);
             });
         }
     }

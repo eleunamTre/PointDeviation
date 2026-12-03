@@ -1115,7 +1115,14 @@ namespace PointDeviation
             var ids = data.Layers.Select(l => l.InstanceId).Where(id => doc.GetElement(id) != null).ToList();
             bool anyVisible = data.Layers.Exists(l => l.VisibleIn(view));
             if (anyVisible) { SetHidden(doc, view, ids, true); return false; }
-            if (ids.Count == 0) return false;
+            return ShowAllInView(doc, view, data);
+        }
+
+        /// <summary>Voce 320: mostra le nuvole nella vista (tutti gli interruttori), se nessuna si vede. True se le ha accese.</summary>
+        public static bool ShowAllInView(Document doc, View view, DocumentData data)
+        {
+            var ids = data.Layers.Select(l => l.InstanceId).Where(id => doc.GetElement(id) != null).ToList();
+            if (ids.Count == 0 || data.Layers.Exists(l => l.VisibleIn(view))) return false;
             DeviationController.OwnChange = true;
             try
             {

@@ -2163,3 +2163,10 @@ Ottava tornata (28/10/2026): octree
      dalla selezione, zoom sulla nuvola o su una zona mancante), con quanti ms prima. Al massimo una riga al secondo.
      Solo lettura. Opzione in Avanzate «Registra i salti della vista» (accesa). Solo C#: ricompilare il plugin e
      riavviare Revit (PdRender.dll invariata rispetto alla 318).
+
+320) «Mostra analisi» con la nuvola spenta nella vista la riaccende (richiesta del 3/12): stessi interruttori di «Mostra
+     nuvole» (elemento nascosto, categoria Nuvole di punti, spunta in Visibilita'/Grafica; NativeSync.ShowAllInView,
+     estratta da ToggleAllInView), poi passa all'analisi. «Nascondi analisi» torna solo alla visualizzazione di prima
+     (RGB o quota) senza toccare la visibilita'. ShowAnalysisCommand ora con TransactionMode.Manual (serve una
+     transazione per riaccendere la nuvola). Riga nel registro «[Visibilità] «Mostra analisi»: nuvola accesa nella
+     vista ...». Opzione in Avanzate «"Mostra analisi" accende la nuvola se e' spenta» (accesa). Solo C#.
