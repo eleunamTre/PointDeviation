@@ -42,6 +42,7 @@ namespace PointDeviation
             application.ViewActivated += this.OnViewActivated;
             application.Idling += HybridServer.OnIdling;
             application.SelectionChanged += CloudSelection.OnSelectionChanged;   // voce 307
+            application.SelectionChanged += CamWatch.OnSelectionChanged;   // voce 319
             application.Idling += CloudSelection.OnIdling;
             try { HangWatch.Start(application.MainWindowHandle); } catch { }   // voce 312
 
@@ -62,6 +63,7 @@ namespace PointDeviation
             application.ViewActivated -= this.OnViewActivated;
             application.Idling -= HybridServer.OnIdling;
             application.SelectionChanged -= CloudSelection.OnSelectionChanged;   // voce 307
+            application.SelectionChanged -= CamWatch.OnSelectionChanged;
             application.Idling -= CloudSelection.OnIdling;
             HangWatch.Stop();
 

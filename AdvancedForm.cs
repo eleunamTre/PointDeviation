@@ -47,6 +47,7 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _meshFine = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 314
         private readonly System.Windows.Forms.CheckBox _meshSmall = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _reproj = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+        private readonly System.Windows.Forms.CheckBox _camJump = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 319
         private readonly System.Windows.Forms.CheckBox _skipOpaque = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 317
         private readonly System.Windows.Forms.CheckBox _knownM = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 316
         private readonly System.Windows.Forms.CheckBox _faroLate = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 315
@@ -255,6 +256,9 @@ namespace PointDeviation
             _meshIdle.Text = L.T("Mesh: prepara solo con mouse e tastiera fermi");
             p.Controls.Add(_meshIdle);
             p.Controls.Add(Note(L.T("Solo con la profondità dalla mesh. Acceso (consigliato): la geometria per la mesh si legge quando non usi mouse e tastiera da 1 s (al massimo un passo ogni 3 s mentre lavori), perché un passo può fermare Revit per qualche centinaio di ms. Spento: si legge sempre, anche mentre ti muovi nella vista.")));
+            _camJump.Text = L.T("Registra i salti della vista");
+            p.Controls.Add(_camJump);
+            p.Controls.Add(Note(L.T("Acceso (consigliato): se la vista salta di colpo (centro spostato di più di una volta e mezza l'inquadratura, zoom cambiato di più di 3 volte o rotazione di più di 60 gradi tra due letture vicine), nel registro si scrive una riga [Camera] con la selezione e le ultime azioni del plugin (ridisegni, selezione, zoom). Solo lettura: non cambia niente.")));
             _hangWatch.Text = L.T("Registra i blocchi di Revit");
             p.Controls.Add(_hangWatch);
             p.Controls.Add(Note(L.T("Acceso (consigliato): quando Windows segna Revit come «Non risponde», nel registro (sezione [Blocco]) si scrivono l'ora, quanta CPU usa Revit e se in quel momento stava lavorando il plugin. Non cambia il disegno.")));
@@ -383,6 +387,7 @@ namespace PointDeviation
             _faroLate.Checked = !a.NoFaroLate;
             _knownM.Checked = !a.NoKnownMatrixLenient;
             _skipOpaque.Checked = a.HoverSkipOpaque;
+            _camJump.Checked = !a.NoCamJumpLog;
             _fastMatrix.Checked = !a.NoFastMatrixRetry;
             _otherBuf.Checked = !a.NoOtherBufferSkip;
             _probe.Checked = a.NativeProbe;
@@ -431,6 +436,7 @@ namespace PointDeviation
             a.NoFaroLate = !_faroLate.Checked;
             a.NoKnownMatrixLenient = !_knownM.Checked;
             a.HoverSkipOpaque = _skipOpaque.Checked;
+            a.NoCamJumpLog = !_camJump.Checked;
             a.NoFastMatrixRetry = !_fastMatrix.Checked;
             a.NoOtherBufferSkip = !_otherBuf.Checked;
             a.NativeProbe = _probe.Checked;

@@ -3230,7 +3230,7 @@ namespace PointDeviation
             try { _who.AddOrUpdate(Path.GetFileNameWithoutExtension(file) + ":" + line, 1, (k, v) => v + 1); } catch { }
         }
         /// <summary>Voce 281: un RefreshActiveView partito, col motivo.</summary>
-        public static void NoteRefresh(string why) { try { _refreshes.AddOrUpdate(why, 1, (k, v) => v + 1); } catch { } }
+        public static void NoteRefresh(string why) { try { _refreshes.AddOrUpdate(why, 1, (k, v) => v + 1); } catch { } CamWatch.Note("ridisegno («" + why + "»)"); }
         /// <summary>Voce 281: riepilogo di richieste e ridisegni dall'ultima chiamata (e azzera).</summary>
         public static string Describe()
         {

@@ -714,6 +714,7 @@ namespace PointDeviation
                     Status(L.T("Nuvola rimossa."));
                     Stats("");
                     data.RebuildStyle(data.Settings);
+                    CamWatch.Note("ridisegno (nuvola rimossa)");
                     uidoc.RefreshActiveView();
                     return;
                 }
@@ -742,6 +743,7 @@ namespace PointDeviation
                 Status(string.Format(L.T("{0}\nAggiornato in {1:F1} s.{2}"), data.LoadInfo, sw.Elapsed.TotalSeconds, extra).Trim());
 
                 App.SyncRibbon(data.Settings);
+                CamWatch.Note("ridisegno (analisi aggiornata)");
                 uidoc.RefreshActiveView();
                 DeviationController.RefreshLegend();
             }
@@ -988,6 +990,7 @@ namespace PointDeviation
                 catch (Exception ex) { Log.Error("Riconversione: ricarico in «" + doc.Title + "»", ex); }
             }
             Redraw.Request();
+            CamWatch.Note("ridisegno (riconversione)");
             try { if (app.ActiveUIDocument != null) app.ActiveUIDocument.RefreshActiveView(); } catch { }
             Log.Write("Libreria", error == null ? "riconversione: «" + Path.GetFileName(oldDir) + "» sostituita" : "riconversione non applicata");
             return error;

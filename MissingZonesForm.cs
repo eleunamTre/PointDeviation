@@ -475,7 +475,7 @@ namespace PointDeviation
                 UIDocument uidoc = app.ActiveUIDocument;
                 if (uidoc == null) return;
                 UIView uiv = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == uidoc.ActiveView.Id);
-                if (uiv != null) uiv.ZoomAndCenterRectangle(a, b);
+                if (uiv != null) { CamWatch.Note("zoom su una zona mancante"); uiv.ZoomAndCenterRectangle(a, b); }
             });
         }
 

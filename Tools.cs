@@ -121,7 +121,7 @@ namespace PointDeviation
                 }
                 if (mn == null) return;
                 UIView uiv = uidoc.GetOpenUIViews().FirstOrDefault(v => v.ViewId == uidoc.ActiveView.Id);
-                if (uiv != null) uiv.ZoomAndCenterRectangle(mn, mx);
+                if (uiv != null) { CamWatch.Note("zoom sulla nuvola"); uiv.ZoomAndCenterRectangle(mn, mx); }
             });
         }
 

@@ -2151,3 +2151,15 @@ Ottava tornata (28/10/2026): octree
      immagine di Revit (per verificare la spiegazione nella prossima prova). Non sposta nuvola ne' modello. Vanno
      ricompilati plugin e PdRender.dll.
      Strumenti/diario.py riporta anche la destinazione nel riepilogo e con --linea.
+
+319) Registro dei salti della vista (3/12, video 12:16:51: selezionando un elemento e orbitando, ogni tanto la vista
+     salta). Nel registro e nel diario di quel momento il plugin non ha fatto niente (nuvola nascosta nella vista,
+     nessun disegno, nessun ridisegno chiesto, nessun cambio di selezione o di zoom); senza il plugin il salto non si e'
+     visto per qualche minuto, ma capita solo ogni tanto. Nuovo CamWatch.cs: a ogni Idling legge l'inquadratura della
+     vista attiva (angoli dello zoom e, in 3D, la direzione); se tra due letture a meno di 1,5 s il centro si sposta di
+     piu' di 1,5 volte la larghezza inquadrata, la larghezza cambia di piu' di 3 volte o la direzione ruota di piu' di
+     60 gradi, scrive «[Camera] salto della vista ...» con i numeri, gli elementi selezionati, quando e' cambiata la
+     selezione e le ultime azioni del plugin che possono toccare la vista (RefreshActiveView con il motivo, nuvola tolta
+     dalla selezione, zoom sulla nuvola o su una zona mancante), con quanti ms prima. Al massimo una riga al secondo.
+     Solo lettura. Opzione in Avanzate «Registra i salti della vista» (accesa). Solo C#: ricompilare il plugin e
+     riavviare Revit (PdRender.dll invariata rispetto alla 318).

@@ -82,6 +82,7 @@ namespace PointDeviation
                 if (NativeProbe.ReloadPending) NativeProbe.DoReload();   // voce 309
                 var app = sender as UIApplication;
                 if (app == null || app.ActiveUIDocument == null) return;
+                CamWatch.Tick(app);   // voce 319
                 DocumentData d = DeviationController.GetData(app.ActiveUIDocument.Document);
                 if (d == null || d.Layers.Count == 0) { Redraw.Take(); return; }
                 // voce 295: nuvola spenta o nascosta nella vista attiva: niente ridisegni chiesti a Revit (437 «fine zoom»

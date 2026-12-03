@@ -1,0 +1,79 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Events;
+
+namespace PointDeviation
+{
+    /// <summary>
+    /// Voce 319: registro dei salti della camera. A ogni Idling si legge l'inquadratura della vista attiva (angoli dello
+    /// zoom e, in 3D, la direzione); se da una lettura alla successiva, a meno di 1,5 s di distanza, il centro si sposta
+    /// di piu' di una volta e mezza la larghezza inquadrata, la larghezza cambia di piu' di 3 volte o la direzione ruota
+    /// di piu' di 60 gradi, si scrive una riga [Camera] con l'inquadratura prima e dopo, la selezione e le ultime cose
+    /// fatte dal plugin (ridisegni chiesti a Revit, selezione cambiata, zoom). Serve a capire se un salto della vista
+    /// segue un'azione del plugin o no. Solo lettura: non cambia niente.
+    /// </summary>
+    internal static class CamWatch
+    {
+        private sealed class Sample { public long View; public XYZ C; public double W; public XYZ Dir; public int At; }
+        private static Sample _last;
+        private static int _lastLog;
+        private static readonly LinkedList<KeyValuePair<int, string>> _acts = new LinkedList<KeyValuePair<int, string>>();
+        private static int _selAt; private static int _selN = -1;
+        private static readonly object _lock = new object();
+
+        /// <summary>Un'azione del plugin che puo' toccare la vista (ridisegno, selezione, zoom).</summary>
+        public static void Note(string what)
+        {
+            lock (_lock)
+            {
+                _acts.AddLast(new KeyValuePair<int, string>(Environment.TickCount, what));
+                while (_acts.Count > 8) _acts.RemoveFirst();
+            }
+        }
+
+        public static void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            try { _selAt = Environment.TickCount; _selN = e.GetSelectedElements().Count; } catch { }
+        }
+
+        public static void Tick(UIApplication app)
+        {
+            if (AdvancedSettings.Current.NoCamJumpLog) return;
+            try
+            {
+                UIDocument ud = app != null ? app.ActiveUIDocument : null;
+                View v = ud != null ? ud.ActiveView : null;
+                if (v == null) return;
+                UIView uiv = null;
+                foreach (UIView u in ud.GetOpenUIViews()) if (u.ViewId == v.Id) { uiv = u; break; }
+                if (uiv == null) return;
+                IList<XYZ> c = uiv.GetZoomCorners();
+                var s = new Sample { View = v.Id.Value, C = (c[0] + c[1]) / 2, W = c[0].DistanceTo(c[1]), At = Environment.TickCount };
+                var v3 = v as View3D;
+                if (v3 != null) { try { s.Dir = v3.GetOrientation().ForwardDirection; } catch { } }
+                Sample p = _last;
+                _last = s;
+                if (p == null || p.View != s.View || p.W <= 1e-6) return;
+                int dt = s.At - p.At;
+                if (dt > 1500) return;
+                double move = p.C.DistanceTo(s.C) / p.W;
+                double ratio = s.W / p.W;
+                double ang = 0;
+                if (p.Dir != null && s.Dir != null) ang = Math.Acos(Math.Max(-1.0, Math.Min(1.0, p.Dir.DotProduct(s.Dir)))) * 180 / Math.PI;
+                bool jump = move > 1.5 || ratio > 3 || ratio < 1.0 / 3 || ang > 60;
+                if (!jump || s.At - _lastLog < 1000) return;
+                _lastLog = s.At;
+                string acts;
+                lock (_lock)
+                    acts = _acts.Count == 0 ? "nessuna" : string.Join(", ", _acts.Reverse().Select(a => a.Value + " " + (s.At - a.Key) + " ms fa"));
+                int sel = 0; try { sel = ud.Selection.GetElementIds().Count; } catch { }
+                Log.Write("Camera", string.Format("salto della vista «{0}» in {1} ms: centro spostato di {2:F1} volte la larghezza inquadrata ({3:F1} -> {4:F1} ft), larghezza x{5:F2}, rotazione {6:F0} gradi; elementi selezionati {7} (selezione cambiata {8}); ultime azioni del plugin: {9} (voce 319)",
+                    v.Name, dt, move, p.W, s.W, ratio, ang, sel, _selN < 0 ? "mai" : (s.At - _selAt) + " ms fa", acts));
+            }
+            catch { }
+        }
+    }
+}

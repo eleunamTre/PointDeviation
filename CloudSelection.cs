@@ -44,6 +44,7 @@ namespace PointDeviation
                     try
                     {
                         _busy = true;
+                        CamWatch.Note("nuvola tolta dalla selezione");
                         ui.Selection.SetElementIds(keep);
                         Log.Debug("Selezione", string.Format("nuvola tolta dalla selezione ({0} elementi restano selezionati)", keep.Count));
                         return;
@@ -67,6 +68,7 @@ namespace PointDeviation
                 UIDocument ui = app != null ? app.ActiveUIDocument : null;
                 if (ui == null || !ui.Document.Equals(doc)) return;
                 _busy = true;
+                CamWatch.Note("nuvola tolta dalla selezione");
                 ui.Selection.SetElementIds(keep);
             }
             catch (Exception ex) { Log.Debug("Selezione", ex.Message); }
