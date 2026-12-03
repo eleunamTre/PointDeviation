@@ -47,6 +47,7 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _meshFine = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 314
         private readonly System.Windows.Forms.CheckBox _meshSmall = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _reproj = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+        private readonly System.Windows.Forms.CheckBox _skipOpaque = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 317
         private readonly System.Windows.Forms.CheckBox _knownM = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 316
         private readonly System.Windows.Forms.CheckBox _faroLate = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 315
         private readonly System.Windows.Forms.CheckBox _flatFaro = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
@@ -284,6 +285,9 @@ namespace PointDeviation
             _faroLate.Text = L.T("In pianta e sezione: decidi dopo il faro se è passaggio del mouse");
             p.Controls.Add(_faroLate);
             p.Controls.Add(Note(L.T("Solo con la strada 304 (rimetti la copia spenta). Acceso (consigliato): quando il faro arriva dopo pochi disegni di Revit, la scelta tra passaggio del mouse e ridisegno intero si rimanda: se Revit continua a disegnare la scena, la nuvola si disegna subito dopo (con la camera e la profondità del faro); se la scena finisce lì, era un passaggio del mouse e la nuvola c'è già. Evita che la nuvola sparisca al passaggio del mouse dopo un ridisegno intero. Non sposta né la nuvola né il modello. Spento: come la 304.")));
+            _skipOpaque.Text = L.T("Passaggio del mouse: salta la nuvola al faro anche se è opaca");
+            p.Controls.Add(_skipOpaque);
+            p.Controls.Add(Note(L.T("Spento (consigliato): con la nuvola opaca (trasparenza del profilo 0%) la nuvola si disegna sempre al posto del faro, anche nelle immagini del passaggio del mouse, sotto i riempimenti che Revit disegna dopo; ridisegnarla non la scurisce. Acceso: anche con la nuvola opaca si salta come con la trasparenza (304 e 315). Non sposta né la nuvola né il modello.")));
             _knownM.Text = L.T("Cambio di vista: tieni la matrice che ha già funzionato");
             p.Controls.Add(_knownM);
             p.Controls.Add(Note(L.T("Acceso (consigliato): cambiando vista, la posizione della matrice di Revit che ha già funzionato si tiene se è una proiezione sensata, senza confrontarla con la misura esatta della camera del plugin, che appena aperta la vista può essere ancora quella vecchia. Senza, in una sezione la ricerca può prendere un'altra matrice e la nuvola si vede storta e ferma sullo schermo. Non sposta né la nuvola né il modello. Spento: come prima.")));
@@ -378,6 +382,7 @@ namespace PointDeviation
             _flatHoverRestore.Checked = a.FlatHoverRestore;
             _faroLate.Checked = !a.NoFaroLate;
             _knownM.Checked = !a.NoKnownMatrixLenient;
+            _skipOpaque.Checked = a.HoverSkipOpaque;
             _fastMatrix.Checked = !a.NoFastMatrixRetry;
             _otherBuf.Checked = !a.NoOtherBufferSkip;
             _probe.Checked = a.NativeProbe;
@@ -425,6 +430,7 @@ namespace PointDeviation
             a.FlatHoverRestore = _flatHoverRestore.Checked;
             a.NoFaroLate = !_faroLate.Checked;
             a.NoKnownMatrixLenient = !_knownM.Checked;
+            a.HoverSkipOpaque = _skipOpaque.Checked;
             a.NoFastMatrixRetry = !_fastMatrix.Checked;
             a.NoOtherBufferSkip = !_otherBuf.Checked;
             a.NativeProbe = _probe.Checked;

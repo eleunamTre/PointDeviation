@@ -2125,3 +2125,15 @@ Ottava tornata (28/10/2026): octree
      tieni la matrice che ha gia' funzionato» (accesa; PdSetKnownMatrixLenient). La 315 nel diario funziona: in
      sezione 32 immagini «al_faro_rimandato», nessun «ripiego_sopra_tutto» con il faro. Non sposta nuvola ne' modello.
      Vanno ricompilati plugin e PdRender.dll.
+
+317) Sezione: di nuovo sopra e sotto al passaggio del mouse (registro e diario del 3/12 10:42, change 316, nuvola
+     opaca: «trasparenza del profilo 0%»). La 316 funziona (matrice «b0 riga 15» dalla riapertura in poi). Nel diario
+     della sezione: nelle immagini del passaggio del mouse il faro arriva presto e dopo seguono 10-39 disegni di Revit
+     (in pianta il 30/11 meno di 5), quindi con la 315 la nuvola veniva disegnata «rimandata» sopra quei riempimenti
+     (26 immagini «al_faro_rimandato» con meno di 60 disegni, grigio al centro 170) e nelle immagini saltate mancava
+     (grigio 239), mentre al faro e' sotto i riempimenti (grigio 214): aspetti diversi da un'immagine all'altra. Il salto
+     della 304 serviva per la trasparenza (nuvola disegnata due volte = piu' scura); con la nuvola opaca ridisegnarla
+     non cambia niente. Ora con la nuvola opaca si disegna sempre al posto del faro, anche nel passaggio del mouse,
+     sotto i riempimenti che seguono; con la trasparenza resta la 315. Opzione in Avanzate «Passaggio del mouse: salta
+     la nuvola al faro anche se e' opaca» (spenta; PdSetHoverSkipOpaque). Non sposta nuvola ne' modello. Vanno
+     ricompilati plugin e PdRender.dll.

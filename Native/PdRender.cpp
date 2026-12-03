@@ -257,6 +257,12 @@ static ID3D11DepthStencilState* g_faroPendDss = nullptr; static UINT g_faroPendR
 static long g_faroLate = 0, g_faroPendDrop = 0;
 static const long FaroLateDraws = 5;
 extern "C" __declspec(dllexport) void PdSetFaroLate(int on) { g_faroLateOn = on != 0; }
+// voce 317 (sezione del 3/12 10:42, nuvola opaca): con la 315 nel passaggio del mouse in sezione il faro arrivava presto
+// e seguivano 10-39 disegni di Revit (in pianta il 30/11 meno di 5): la nuvola veniva disegnata «rimandata», sopra a
+// quei riempimenti, e nelle immagini saltate mancava; con aspetti diversi da un'immagine all'altra tornava il sopra e
+// sotto. Con la nuvola opaca il salto non serve: si disegna sempre al faro. Opzione: PdSetHoverSkipOpaque.
+static bool g_skipOpaque = false;
+extern "C" __declspec(dllexport) void PdSetHoverSkipOpaque(int on) { g_skipOpaque = on != 0; }
 static void FaroPendClear() { g_faroPend = false; if (g_faroPendDss) { g_faroPendDss->Release(); g_faroPendDss = nullptr; } }
 // voce 304 (c): sezione lenta a comparire (5,7 s con «matrice non pronta» dopo il cambio di vista): se la prima ricerca
 // non trovava la matrice, la si ripeteva solo un segnale ogni 30, e in una vista ferma il segnale arriva ogni 0,7 s.
@@ -2230,7 +2236,9 @@ static void DrawFaro(ID3D11DeviceContext* c)
         memcpy(g_prevFaroCam, cam, sizeof(cam)); g_hasPrevFaroCam = true;
         // voce 304: passaggio del mouse (faro dopo pochi disegni di Revit dall'inizio dell'immagine, camera uguale): la
         // scena tenuta contiene gia' la nuvola sotto i riempimenti, non si ridisegna
-        bool hoverSkip = g_hoverSkipMode && !g_noHoverFix && g_faroSameCam && g_bigSceneGen == g_viewGen && g_sceneFirst == 0 && g_sceneDraws > 1 && g_sceneDraws < HoverSceneMax;
+        // voce 317: con la nuvola opaca ridisegnarla al faro non la scurisce (il motivo della 304 era la trasparenza
+        // disegnata due volte): si disegna sempre al faro, sotto i riempimenti che seguono
+        bool hoverSkip = g_hoverSkipMode && !g_noHoverFix && (Transparent() || g_skipOpaque) && g_faroSameCam && g_bigSceneGen == g_viewGen && g_sceneFirst == 0 && g_sceneDraws > 1 && g_sceneDraws < HoverSceneMax;
         if (hoverSkip) g_hoverFaroSkip++;
         if (hoverSkip && g_faroLateOn)
         {   // voce 315: si decide piu' avanti (FaroLate)

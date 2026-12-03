@@ -85,6 +85,9 @@ namespace PointDeviation
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)] private delegate void D_PdSetKnownMatrixLenient(int on);
         private static void PdSetKnownMatrixLenient(int on) { PdLib.Get<D_PdSetKnownMatrixLenient>("PdSetKnownMatrixLenient")(on); }
         private static bool _v316Missing;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)] private delegate void D_PdSetHoverSkipOpaque(int on);
+        private static void PdSetHoverSkipOpaque(int on) { PdLib.Get<D_PdSetHoverSkipOpaque>("PdSetHoverSkipOpaque")(on); }
+        private static bool _v317Missing;
         private static bool _v304Missing;
         private static bool _flatFaroMissing;
         private static bool _flatPostMissing;
@@ -343,7 +346,7 @@ namespace PointDeviation
                 }
                 _state = 0;
                 _ptAlphaMissing = _meshMissing = _meshTolMissing = _flatFixMissing = _flatFaroDepthMissing = _flatFaroKeepMissing = false;
-                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = false;
+                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = false;
                 _flatFaroMissing = _flatPostMissing = _flatSimpleMissing = _flatMissing = false;
                 _meshSent = null; _meshAny = false; _shaderWasOn = false;
                 HybridServer.ResetNativeKeys();
@@ -446,6 +449,9 @@ namespace PointDeviation
                 if (!_v316Missing)
                     try { PdSetKnownMatrixLenient(AdvancedSettings.Current.NoKnownMatrixLenient ? 0 : 1); }
                     catch (EntryPointNotFoundException) { _v316Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetKnownMatrixLenient: ricompilare la libreria nativa (voce 316)"); }
+                if (!_v317Missing)
+                    try { PdSetHoverSkipOpaque(AdvancedSettings.Current.HoverSkipOpaque ? 1 : 0); }
+                    catch (EntryPointNotFoundException) { _v317Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetHoverSkipOpaque: ricompilare la libreria nativa (voce 317)"); }
                 SendCamera(cam);
                 DrawMarker();
                 _frames++;
