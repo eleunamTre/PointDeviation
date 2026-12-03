@@ -114,6 +114,8 @@ def main():
             salti[d['salto']] += 1
         if tipo == 'X' and len(p) > 2 and p[2] == 'scena_immagine':
             k = (d.get('nuvola', '?'), fascia(d.get('disegni_scena', 0)), 'faro' if int(d.get('faro_dopo_disegni_scena', -1)) >= 0 else '-')
+            if 'destinazione' in d:   # voce 318
+                k = k + (d['destinazione'],)
             scena[k] += 1
             # il colore riportato e' quello dell'immagine precedente
             c = d.get('colore_centro_immagine_prima', '-')
@@ -121,9 +123,9 @@ def main():
                 colori[ultimo].append(sum(float(x) for x in c.split(',')) / 3)
             ultimo = k[0]
             if a.linea:
-                print('%s %-32s scena=%-4s faro_dopo=%-4s camera=%-24s colore_prima=%s' % (
+                print('%s %-32s scena=%-4s faro_dopo=%-4s camera=%-24s colore_prima=%s destinazione=%s' % (
                     ora(t), d.get('nuvola', '?'), d.get('disegni_scena', '?'), d.get('faro_dopo_disegni_scena', '?'),
-                    d.get('camera_al_faro', '-'), c))
+                    d.get('camera_al_faro', '-'), c, d.get('destinazione', '-')))
 
     print('\nrighe per tipo: ' + ', '.join('%s %d' % kv for kv in sorted(tipi.items())))
     if viste:
@@ -133,7 +135,7 @@ def main():
     if scena:
         print('\nimmagini in pianta/sezione (nuvola, disegni di Revit nella scena, faro):')
         for k, n in scena.most_common():
-            print('  %5d  %-32s %-7s %s' % (n, k[0], k[1], k[2]))
+            print('  %5d  %-32s %-7s %s %s' % (n, k[0], k[1], k[2], k[3] if len(k) > 3 else ''))
     if colori:
         print('\ngrigio medio al centro della scena per tipo di immagine (voce 304):')
         for k, v in sorted(colori.items()):

@@ -2150,3 +2150,4 @@ Ottava tornata (28/10/2026): octree
      principale se l'immagine e' disegnata nella stessa scena dell'ultimo ridisegno intero, altra se in un'altra
      immagine di Revit (per verificare la spiegazione nella prossima prova). Non sposta nuvola ne' modello. Vanno
      ricompilati plugin e PdRender.dll.
+     Strumenti/diario.py riporta anche la destinazione nel riepilogo e con --linea.
