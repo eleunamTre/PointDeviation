@@ -2110,3 +2110,18 @@ Ottava tornata (28/10/2026): octree
      volte, lasciata alla scena tenuta M volte». Opzione in Avanzate «In pianta e sezione: decidi dopo il faro se e'
      passaggio del mouse» (accesa; PdSetFaroLate). Nella scena la nuvola finisce sotto i disegni di Revit che vengono
      dopo, come al faro, tranne quei 5. Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
+
+316) Sezione: nuvola storta, piccola e ferma sullo schermo (video del 3/12 10:23:49, «Sezione 56»: zoomando e
+     spostandosi la nuvola resta una macchia inclinata sempre nello stesso punto). Nel registro, aperta la sezione alle
+     10:22:13, la ricerca della matrice ha preso «b0 riga 0» invece della riga 15 (quella buona in pianta, sezione e
+     anche in {3D} in questa sessione), e la riga 0 ha poi passato tutti i controlli (129 su 129): la nuvola e' stata
+     disegnata con una matrice che non e' la camera della vista. Nello stesso momento la camera mandata dal plugin non
+     era ancora quella della vista («ampiezza zoom 135,3 camera 24,0 ft»): con la riga 15 il punto a mezza finestra a
+     destra cadeva a circa 0,18 invece che a 1 e il controllo la scartava; la riga 0 porta la camera al centro per caso.
+     Ora per le posizioni gia' risultate buone (voci 288 e 299) il controllo guarda solo che sia una proiezione sensata
+     (camera davanti, centro entro 3 volte la finestra, ampiezza tra 1/50 e 20 volte quella attesa, prospettiva o
+     parallela come la vista) e non la misura esatta, che dipende dalla camera del plugin. La ricerca completa resta
+     com'era; se la nuvola risulta fuori dalla finestra la 285 cerca ancora. Opzione in Avanzate «Cambio di vista:
+     tieni la matrice che ha gia' funzionato» (accesa; PdSetKnownMatrixLenient). La 315 nel diario funziona: in
+     sezione 32 immagini «al_faro_rimandato», nessun «ripiego_sopra_tutto» con il faro. Non sposta nuvola ne' modello.
+     Vanno ricompilati plugin e PdRender.dll.

@@ -298,6 +298,7 @@ namespace PointDeviation
         [DataMember] public bool MeshWhileActive;   // voce 313: spento = la mesh si legge quando mouse e tastiera sono fermi
         [DataMember] public bool MeshFineDetail;    // voce 314: spento = mesh a dettaglio grossolano, lettura veloce
         [DataMember] public bool MeshSmallElements; // voce 314: spento = elementi sotto 30 cm fuori dalla mesh
+        [DataMember] public bool NoKnownMatrixLenient;   // voce 316: spento = posizione della matrice gia' buona accettata se e' una proiezione sensata
         [DataMember] public bool NoFaroLate;        // voce 315: spento = al faro presto nella scena la decisione si rimanda
         [DataMember] public bool NoDepthReproject;  // voce 314: spento = in movimento anche la profondita' dell'ultima immagine completa
         [DataMember] public bool FlatSimple;        // voce 290, 293: spento di serie (riserva se le viste 2D non vanno)
@@ -369,7 +370,7 @@ namespace PointDeviation
     internal static class BuildInfo
     {
         /// <summary>Ultima voce di MODIFICHE.txt compresa in questa versione (da aggiornare a ogni voce).</summary>
-        public const int Change = 315;
+        public const int Change = 316;
 
         public static string Describe()
         {

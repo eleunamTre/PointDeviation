@@ -315,6 +315,38 @@ static float Score(const float* A, int ta, const float* B, int tb, bool loose = 
     else { if (!(fabsf(cf[3] - ct[3]) < 1e-3f * fabsf(ct[3]))) return -1; } // parallela: w costante
     return 10.0f - (fabsf(x) + fabsf(y)) - fabsf(dx - 1.0f);
 }
+// voce 316 (Sezione 56 del 3/12 10:22): appena aperta la vista la camera mandata dal plugin non era ancora quella giusta
+// (ampiezza dello zoom 135 ft, della camera 24 ft): con la riga 15, quella buona in pianta e sezione, il punto a destra
+// cadeva a 0,18 invece che a circa 1 e il controllo la scartava; la ricerca ha preso la riga 0, che porta la camera al
+// centro per caso, e la nuvola si e' vista storta e ferma sullo schermo per tutta la vista. Per le posizioni gia'
+// risultate buone il controllo ora guarda solo che sia una proiezione sensata (camera davanti, centro entro 3 volte la
+// finestra, ampiezza tra 1/50 e 20 volte quella attesa, prospettiva o parallela come la vista), non la misura esatta
+// che dipende dalla camera del plugin. Se poi la nuvola risulta fuori dalla finestra resta il controllo della 285.
+static bool g_noKnownLenient = false;
+extern "C" __declspec(dllexport) void PdSetKnownMatrixLenient(int on) { g_noKnownLenient = on == 0; }
+static float ScoreKnown(const float* A, int ta, const float* B, int tb)
+{
+    if (g_noKnownLenient) return Score(A, ta, B, tb, true);
+    float tgt[4], side[4], eye[4], far4[4];
+    for (int i = 0; i < 3; i++)
+    {
+        float c = g_camPersp ? g_camE[i] + g_camD[i] * g_camT : g_camE[i];
+        tgt[i] = c; side[i] = c + g_camR[i] * g_camHW; eye[i] = g_camE[i]; far4[i] = c + g_camD[i] * 10.0f;
+    }
+    tgt[3] = side[3] = eye[3] = far4[3] = 1;
+    float ct[4], cs[4], ce[4], cf[4], tmp[4];
+    Clip4(A, ta, tgt, ct); Clip4(A, ta, side, cs); Clip4(A, ta, eye, ce); Clip4(A, ta, far4, cf);
+    if (B) { memcpy(tmp, ct, 16); Clip4(B, tb, tmp, ct); memcpy(tmp, cs, 16); Clip4(B, tb, tmp, cs);
+             memcpy(tmp, ce, 16); Clip4(B, tb, tmp, ce); memcpy(tmp, cf, 16); Clip4(B, tb, tmp, cf); }
+    if (!(ct[3] > 1e-6f) || !(cs[3] > 1e-6f)) return -1;
+    float x = ct[0] / ct[3], y = ct[1] / ct[3];
+    if (!(fabsf(x) <= 3.0f && fabsf(y) <= 3.0f)) return -1;
+    float dx = fabsf(cs[0] / cs[3] - x);
+    if (!(dx > 0.02f && dx < 20.0f)) return -1;
+    if (g_camPersp) { if (!(fabsf(ce[3]) < 0.02f * ct[3])) return -1; }
+    else { if (!(fabsf(cf[3] - ct[3]) < 1e-3f * fabsf(ct[3]))) return -1; }
+    return 1.0f;
+}
 
 // voce 285 (pianta 009_1_0_FFL del 24/11 17:20): aperta la vista, la ricerca ha scelto una coppia di matrici (riga 2 e
 // seconda matrice 7) che porta la camera al centro dello schermo ma non il modello: nei fotogrammi normali la nuvola
@@ -380,12 +412,12 @@ static void FindRevitMatrixEx(ID3D11DeviceContext* c, bool loose)
             {   // voce 288: prima la posizione che ha gia' funzionato
                 // voce 292: basta il controllo senza la profondita' (nel diario delle 17:46-20:20, appena cambiata vista,
                 // la posizione giusta non passava quello completo e la ricerca prendeva le righe 13, 12 o 0)
-                float sc = Score(f + g_goodOff * 4, g_goodT, g_goodOff2 >= 0 ? f + g_goodOff2 * 4 : nullptr, g_goodT2, true);
+                float sc = ScoreKnown(f + g_goodOff * 4, g_goodT, g_goodOff2 >= 0 ? f + g_goodOff2 * 4 : nullptr, g_goodT2);   // voce 316
                 if (sc >= 0) { best = 1000.0f; bSlot = slot; bOff = g_goodOff; bT = g_goodT; bOff2 = g_goodOff2; bT2 = g_goodT2; g_goodUsed++; }
             }
             if (best < 0 && slot == g_goodOther.slot && d.ByteWidth == g_goodOther.w && g_goodOther.off < nb && g_goodOther.off2 < nb && !IsBadM(g_goodOther.slot, g_goodOther.off, g_goodOther.t, g_goodOther.off2, g_goodOther.t2))
             {   // voce 299: poi quella che ha funzionato nell'altro tipo di vista (dopo il riavvio, in sezione la 298 cercava 5 s)
-                float sc = Score(f + g_goodOther.off * 4, g_goodOther.t, g_goodOther.off2 >= 0 ? f + g_goodOther.off2 * 4 : nullptr, g_goodOther.t2, true);
+                float sc = ScoreKnown(f + g_goodOther.off * 4, g_goodOther.t, g_goodOther.off2 >= 0 ? f + g_goodOther.off2 * 4 : nullptr, g_goodOther.t2);   // voce 316
                 if (sc >= 0) { best = 999.0f; bSlot = slot; bOff = g_goodOther.off; bT = g_goodOther.t; bOff2 = g_goodOther.off2; bT2 = g_goodOther.t2; g_goodUsed++; }
             }
             for (int o = 0; o < nb; o++)
