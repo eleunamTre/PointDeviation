@@ -180,7 +180,7 @@ namespace PointDeviation
                 {
                     DocumentData d = DeviationController.ActiveData;
                     UIDocument uidoc = app.ActiveUIDocument;
-                    if (d != null && uidoc != null && d.HasCloud && DeviationController.ShowAllInView(uidoc.Document, uidoc.ActiveView, d))
+                    if (d != null && uidoc != null && d.HasCloud && NativeSync.ShowAllInView(uidoc.Document, uidoc.ActiveView, d))
                     {
                         Log.Write("Visibilità", "«Mostra analisi»: nuvola accesa nella vista «" + uidoc.ActiveView.Name + "» (voce 320)");
                         App.UpdateCloudToggle(uidoc.Document);
