@@ -261,7 +261,14 @@ extern "C" __declspec(dllexport) void PdSetFaroLate(int on) { g_faroLateOn = on 
 // e seguivano 10-39 disegni di Revit (in pianta il 30/11 meno di 5): la nuvola veniva disegnata «rimandata», sopra a
 // quei riempimenti, e nelle immagini saltate mancava; con aspetti diversi da un'immagine all'altra tornava il sopra e
 // sotto. Con la nuvola opaca il salto non serve: si disegna sempre al faro. Opzione: PdSetHoverSkipOpaque.
+// Voce 318 (diario del 30/11, pianta, trasparenza 20%): nelle immagini del passaggio del mouse col faro saltato il centro
+// della scena alla fine era bianco (255) dove prima c'era la nuvola (~190): Revit in quelle immagini ridisegna la zona da
+// capo, nuvola compresa, e saltarla la toglieva. Il faro c'e' solo quando Revit disegna davvero la nuvola in quella
+// immagine, quindi va disegnata li', anche trasparente (sotto c'e' lo sfondo appena ridisegnato, non la nuvola di
+// prima). Ora il salto vale con e senza trasparenza solo se l'opzione e' accesa. Nel diario «destinazione» dice se
+// l'immagine e' disegnata nella stessa scena dell'ultimo ridisegno intero (principale) o in un'altra.
 static bool g_skipOpaque = false;
+static void* g_mainSceneRes = nullptr;
 extern "C" __declspec(dllexport) void PdSetHoverSkipOpaque(int on) { g_skipOpaque = on != 0; }
 static void FaroPendClear() { g_faroPend = false; if (g_faroPendDss) { g_faroPendDss->Release(); g_faroPendDss = nullptr; } }
 // voce 304 (c): sezione lenta a comparire (5,7 s con «matrice non pronta» dopo il cambio di vista): se la prima ricerca
@@ -2236,9 +2243,8 @@ static void DrawFaro(ID3D11DeviceContext* c)
         memcpy(g_prevFaroCam, cam, sizeof(cam)); g_hasPrevFaroCam = true;
         // voce 304: passaggio del mouse (faro dopo pochi disegni di Revit dall'inizio dell'immagine, camera uguale): la
         // scena tenuta contiene gia' la nuvola sotto i riempimenti, non si ridisegna
-        // voce 317: con la nuvola opaca ridisegnarla al faro non la scurisce (il motivo della 304 era la trasparenza
-        // disegnata due volte): si disegna sempre al faro, sotto i riempimenti che seguono
-        bool hoverSkip = g_hoverSkipMode && !g_noHoverFix && (Transparent() || g_skipOpaque) && g_faroSameCam && g_bigSceneGen == g_viewGen && g_sceneFirst == 0 && g_sceneDraws > 1 && g_sceneDraws < HoverSceneMax;
+        // voce 317: con la nuvola opaca si disegna sempre al faro. Voce 318: anche con la trasparenza (vedi g_skipOpaque)
+        bool hoverSkip = g_hoverSkipMode && !g_noHoverFix && g_skipOpaque && g_faroSameCam && g_bigSceneGen == g_viewGen && g_sceneFirst == 0 && g_sceneDraws > 1 && g_sceneDraws < HoverSceneMax;
         if (hoverSkip) g_hoverFaroSkip++;
         if (hoverSkip && g_faroLateOn)
         {   // voce 315: si decide piu' avanti (FaroLate)
@@ -3360,12 +3366,13 @@ static void SceneImageLog()
         if (g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneColor(cx); if (cx) cx->Release(); }   // voce 304
         if (g_bakArm && g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneSegEnd(cx); if (cx) cx->Release(); }   // voce 303
         if (!g_faroDrawn && HoverImage() && g_sceneDrawn) g_hoverSkip++;
-        if (g_sceneDraws >= HoverSceneMax) g_bigSceneGen = g_viewGen;
+        if (g_sceneDraws >= HoverSceneMax) { g_bigSceneGen = g_viewGen; g_mainSceneRes = g_sceneRes; }
         if (g_faroPend) g_faroPendDrop++;   // voce 315: scena finita poco dopo il faro, passaggio del mouse
         const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverImage() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
         if (!g_faroDrawn && g_sceneDraws > 0) { if (g_sceneScOn) g_scenePartNoFaro++; else g_sceneFullNoFaro++; }
-        FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s",
-           how, g_sceneDraws, g_sceneFirst, g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente", g_sceneScOn, (long)g_sceneSc.left, (long)g_sceneSc.top, (long)g_sceneSc.right, (long)g_sceneSc.bottom, g_drawSeq - g_imgStart, g_colPrev);
+        FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s",
+           how, g_sceneDraws, g_sceneFirst, g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente", g_sceneScOn, (long)g_sceneSc.left, (long)g_sceneSc.top, (long)g_sceneSc.right, (long)g_sceneSc.bottom, g_drawSeq - g_imgStart, g_colPrev,
+           g_sceneDraws == 0 ? "nessuna" : !g_mainSceneRes ? "ignota" : g_sceneRes == g_mainSceneRes ? "principale" : "altra");
     }
     g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1; g_bakArm = false; g_bakRestored = false;
     FaroPendClear(); g_faroLateNow = false;   // voce 315

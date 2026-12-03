@@ -2137,3 +2137,16 @@ Ottava tornata (28/10/2026): octree
      sotto i riempimenti che seguono; con la trasparenza resta la 315. Opzione in Avanzate «Passaggio del mouse: salta
      la nuvola al faro anche se e' opaca» (spenta; PdSetHoverSkipOpaque). Non sposta nuvola ne' modello. Vanno
      ricompilati plugin e PdRender.dll.
+
+318) Passaggio del mouse in pianta e sezione: la nuvola si disegna sempre al posto del faro, anche trasparente. Rilettura
+     dei diari (il colore «colore_centro_immagine_prima» di una riga e' quello dell'immagine precedente; ora appaiato
+     all'immagine giusta): il 30/11 in pianta, trasparenza 20%, dopo le immagini del passaggio del mouse col faro saltato
+     il centro della scena era bianco (255) dove prima c'era la nuvola (~190). Revit in quelle immagini ridisegna da
+     capo la zona, nuvola compresa (il faro arriva solo quando Revit disegna davvero la nuvola), quindi saltarla la
+     toglieva («sparisce») e disegnarla dopo altri disegni la metteva sopra ai riempimenti («sopra e sotto», 315 in
+     sezione). Sotto il faro c'e' lo sfondo appena ridisegnato, non la nuvola di prima: disegnata li' non si scurisce
+     neanche con la trasparenza. Il salto della 304/315 resta solo con l'opzione (rinominata «Passaggio del mouse: salta
+     la nuvola al faro (304, 315)», spenta). Nuovo campo del diario «destinazione» nelle righe X;scena_immagine:
+     principale se l'immagine e' disegnata nella stessa scena dell'ultimo ridisegno intero, altra se in un'altra
+     immagine di Revit (per verificare la spiegazione nella prossima prova). Non sposta nuvola ne' modello. Vanno
+     ricompilati plugin e PdRender.dll.
