@@ -389,6 +389,34 @@ static void GoodSwap(bool)
     g_goodSlot = g_goodOther.slot; g_goodOff = g_goodOther.off; g_goodT = g_goodOther.t; g_goodOff2 = g_goodOther.off2; g_goodT2 = g_goodOther.t2; g_goodW = g_goodOther.w;
     g_goodOther = cur;
 }
+// voce 321 (registro del 7/12 09:51, {3D} appena aperta): la prima ricerca della sessione ha preso «b0 riga 16», che
+// passa il controllo della camera ma non e' la camera di Revit: nuvola piatta per circa 3 s, fino al controllo dopo 30
+// segnali (fallito, ricerca: riga 15). Due rimedi. (1) La posizione buona per le viste 3D e per piante/sezioni si salva
+// tra una sessione e l'altra (il plugin la scrive in matrice.txt nella cartella del registro e la ridà all'avvio): la
+// prima ricerca la prova per prima con il controllo della 316. (2) Dopo una ricerca che non ha usato una posizione gia'
+// buona, i primi 10 segnali controllano la matrice ogni volta (non ogni 30); se il controllo fallisce, quella posizione
+// non si riprova in questa vista. Opzione: PdSetFreshMatrixCheck.
+static int g_mFreshN = 0; static bool g_noFreshCheck = false; static long g_freshFail = 0;
+extern "C" __declspec(dllexport) void PdSetFreshMatrixCheck(int on) { g_noFreshCheck = on == 0; }
+extern "C" __declspec(dllexport) int PdGetGoodMatrix(int* v)
+{   // v[0..5] piante/sezioni, v[6..11] viste 3D: slot, riga, trasposta, seconda riga, trasposta seconda, larghezza
+    if (!v) return 0;
+    GoodPos cur = { g_goodSlot, g_goodOff, g_goodT, g_goodOff2, g_goodT2, g_goodW };
+    const GoodPos& fl = g_flatView ? cur : g_goodOther;
+    const GoodPos& td = g_flatView ? g_goodOther : cur;
+    int a[12] = { fl.slot, fl.off, fl.t, fl.off2, fl.t2, (int)fl.w, td.slot, td.off, td.t, td.off2, td.t2, (int)td.w };
+    memcpy(v, a, sizeof(a));
+    return (fl.slot >= 0 || td.slot >= 0) ? 1 : 0;
+}
+extern "C" __declspec(dllexport) void PdSetGoodMatrix(const int* v)
+{   // solo dove questa sessione non ha ancora una posizione buona
+    if (!v) return;
+    GoodPos fl = { v[0], v[1], v[2], v[3], v[4], (UINT)v[5] }, td = { v[6], v[7], v[8], v[9], v[10], (UINT)v[11] };
+    const GoodPos& mine = g_flatView ? fl : td;
+    const GoodPos& other = g_flatView ? td : fl;
+    if (g_goodSlot < 0 && mine.slot >= 0) { g_goodSlot = mine.slot; g_goodOff = mine.off; g_goodT = mine.t; g_goodOff2 = mine.off2; g_goodT2 = mine.t2; g_goodW = mine.w; }
+    if (g_goodOther.slot < 0 && other.slot >= 0) g_goodOther = other;
+}
 static bool IsBadM(int slot, int off, int t, int off2, int t2)
 {
     if (g_badGen != g_mView) return false;
@@ -466,6 +494,7 @@ static void FindRevitMatrixEx(ID3D11DeviceContext* c, bool loose)
             bSlot, bOff, bOff2 >= 0 ? " per la riga " : "", bOff2 >= 0 ? "seconda matrice" : "", bT ? "per colonne" : "per righe");
         if (bOff2 >= 0) n += _snprintf_s(g_matInfo + n, sizeof(g_matInfo) - n, _TRUNCATE, " %d", bOff2);
         g_mFound = 1;
+        g_mFreshN = best >= 999.0f ? 0 : 10;   // voce 321: posizione nuova, si controlla ai prossimi 10 segnali
     }
     else n += _snprintf_s(g_matInfo + n, sizeof(g_matInfo) - n, _TRUNCATE, "; matrice NON trovata (tentativo %ld)", g_mTries);
     if (best >= 0 && loose) n += _snprintf_s(g_matInfo + n, sizeof(g_matInfo) - n, _TRUNCATE, " (senza il controllo della profondita')");
@@ -543,8 +572,18 @@ static bool EnsureMatrix(ID3D11DeviceContext* c)
         if (w != g_mWidth && !g_noOtherBufSkip && g_wMatchView == g_mView && g_wMiss < 20) { g_wMiss++; g_wSkipped++; g_wSkipNow = true; return false; }   // voce 308
         if (w != g_mWidth) { FT("X;buffer_cambiato=%u->%u", g_mWidth, w); g_mSlot = -1; g_mForce = 1; g_viewGen++; g_wMiss = 0; }
         else { g_wMiss = 0; g_wMatchView = g_mView; }   // voce 308: segnale con la larghezza giusta
-        if (g_mSlot >= 0 && (g_markers.load() % 30) == 0 && !CheckMatrix(c))
+        bool chk = (g_markers.load() % 30) == 0;
+        bool fresh = g_mFreshN > 0 && !g_noFreshCheck;
+        if (fresh) { g_mFreshN--; chk = true; }   // voce 321
+        if (g_mSlot >= 0 && chk && !CheckMatrix(c))
         {
+            // voce 321: una posizione appena trovata che fallisce subito non si riprova in questa vista
+            if (fresh)
+            {
+                if (g_badGen != g_mView) { g_badGen = g_mView; g_badN = 0; }
+                if (g_badN < 8) g_badM[g_badN++] = BadM{ g_mSlot, g_mOff, g_mT & 1, g_mOff2, (g_mT >> 1) & 1 };
+                g_freshFail++;
+            }
             // voce 233 (registro 20/11 14:58): un controllo fallito toglieva la matrice e, se la ricerca non trovava
             // nulla, la nuvola spariva per 15 s (matrice non pronta in 150 segnali); poi la ricerca ritrovava la stessa
             // posizione. Ora si cerca subito e, se non si trova niente, si tiene quella di prima.
@@ -3151,6 +3190,10 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         _snprintf_s(msg + L, cap - L, _TRUNCATE, "; pianta/sezione, faro presto nella scena (voce 315): %s, nuvola disegnata dopo altri %ld disegni di Revit %ld volte, lasciata alla scena tenuta (passaggio del mouse) %ld volte",
             g_faroLateOn ? "decisione rimandata" : "spento", FaroLateDraws, g_faroLate, g_faroPendDrop);
         g_faroLate = g_faroPendDrop = 0;
+        L = strlen(msg);
+        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; matrice nuova controllata a ogni segnale (voce 321): %s, posizioni scartate %ld",
+            g_noFreshCheck ? "spento" : "acceso", g_freshFail);
+        g_freshFail = 0;
         g_bcnFull = g_bcnInt = 0; g_bcnHidden = 0; g_bcnAgree = g_bcnCompared = g_bcnUsed = 0; g_bcnDepthCopies = g_bcnDepthMissing = g_bcnStill = 0; g_bcnZFound = g_bcnZEst = g_bcnZNone = g_bcnZRej = 0; g_bcnZFlat = 0;
     }
     if (g_trDone && g_trBuf[0])

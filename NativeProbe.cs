@@ -88,6 +88,54 @@ namespace PointDeviation
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)] private delegate void D_PdSetHoverSkipOpaque(int on);
         private static void PdSetHoverSkipOpaque(int on) { PdLib.Get<D_PdSetHoverSkipOpaque>("PdSetHoverSkipOpaque")(on); }
         private static bool _v317Missing;
+        // voce 321: posizione buona della matrice salvata tra le sessioni, controllo delle posizioni nuove
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetFreshMatrixCheck(int on);
+        private static void PdSetFreshMatrixCheck(int on) { PdLib.Get<D_PdSetFreshMatrixCheck>("PdSetFreshMatrixCheck")(on); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int D_PdGetGoodMatrix([Out] int[] v);
+        private static int PdGetGoodMatrix(int[] v) { return PdLib.Get<D_PdGetGoodMatrix>("PdGetGoodMatrix")(v); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetGoodMatrix([In] int[] v);
+        private static void PdSetGoodMatrix(int[] v) { PdLib.Get<D_PdSetGoodMatrix>("PdSetGoodMatrix")(v); }
+        private static bool _v321Missing;
+        private static string _goodSaved;
+        private static int _goodTick;
+        private static string GoodFile { get { return Path.Combine(Log.Folder, "matrice.txt"); } }
+        /// <summary>Voce 321: all'avvio ridà alla libreria la posizione della matrice buona dell'ultima sessione.</summary>
+        private static void GoodMatrixLoad()
+        {
+            if (_v321Missing || AdvancedSettings.Current.NoKnownMatrixLenient) return;
+            try
+            {
+                if (!File.Exists(GoodFile)) return;
+                string txt = File.ReadAllText(GoodFile).Trim();
+                string[] parts = txt.Split(';');
+                if (parts.Length != 12) return;
+                var v = new int[12];
+                for (int i = 0; i < 12; i++) v[i] = int.Parse(parts[i].Trim());
+                PdSetGoodMatrix(v);
+                _goodSaved = txt;
+                Log.Write("DirectX", "posizione della matrice di Revit dalla sessione precedente: " + txt + " (piante/sezioni e 3D: slot, riga, trasposta, seconda riga, trasposta, larghezza; voce 321)");
+            }
+            catch (EntryPointNotFoundException) { _v321Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetGoodMatrix: ricompilare la libreria nativa (voce 321)"); }
+            catch (Exception ex) { Log.Debug("DirectX", "matrice.txt non letto: " + ex.Message); }
+        }
+        /// <summary>Voce 321: ogni 10 s salva la posizione buona se e' cambiata.</summary>
+        private static void GoodMatrixSave()
+        {
+            if (_v321Missing || Environment.TickCount - _goodTick < 10000) return;
+            _goodTick = Environment.TickCount;
+            try
+            {
+                var v = new int[12];
+                if (PdGetGoodMatrix(v) == 0) return;
+                string txt = string.Join(";", v);
+                if (txt == _goodSaved) return;
+                Directory.CreateDirectory(Log.Folder);
+                File.WriteAllText(GoodFile, txt);
+                _goodSaved = txt;
+            }
+            catch (EntryPointNotFoundException) { _v321Missing = true; }
+            catch { }
+        }
         private static bool _v304Missing;
         private static bool _flatFaroMissing;
         private static bool _flatPostMissing;
@@ -307,6 +355,7 @@ namespace PointDeviation
                 int ok = PdInit(sb, sb.Capacity);
                 Log.Write("DirectX", "avvio: " + sb);
                 _state = ok != 0 ? 1 : -1;
+                if (_state > 0) GoodMatrixLoad();   // voce 321
             }
             catch (Exception ex) { Log.Error("DirectX", ex); }
             return _state > 0;
@@ -346,7 +395,7 @@ namespace PointDeviation
                 }
                 _state = 0;
                 _ptAlphaMissing = _meshMissing = _meshTolMissing = _flatFixMissing = _flatFaroDepthMissing = _flatFaroKeepMissing = false;
-                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = false;
+                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = false;
                 _flatFaroMissing = _flatPostMissing = _flatSimpleMissing = _flatMissing = false;
                 _meshSent = null; _meshAny = false; _shaderWasOn = false;
                 HybridServer.ResetNativeKeys();
@@ -452,6 +501,10 @@ namespace PointDeviation
                 if (!_v317Missing)
                     try { PdSetHoverSkipOpaque(AdvancedSettings.Current.HoverSkipOpaque ? 1 : 0); }
                     catch (EntryPointNotFoundException) { _v317Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetHoverSkipOpaque: ricompilare la libreria nativa (voce 317)"); }
+                if (!_v321Missing)
+                    try { PdSetFreshMatrixCheck(AdvancedSettings.Current.NoFreshMatrixCheck ? 0 : 1); }
+                    catch (EntryPointNotFoundException) { _v321Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFreshMatrixCheck: ricompilare la libreria nativa (voce 321)"); }
+                GoodMatrixSave();
                 SendCamera(cam);
                 DrawMarker();
                 _frames++;

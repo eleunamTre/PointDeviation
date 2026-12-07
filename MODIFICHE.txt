@@ -2170,3 +2170,18 @@ Ottava tornata (28/10/2026): octree
      (RGB o quota) senza toccare la visibilita'. ShowAnalysisCommand ora con TransactionMode.Manual (serve una
      transazione per riaccendere la nuvola). Riga nel registro «[Visibilità] «Mostra analisi»: nuvola accesa nella
      vista ...». Opzione in Avanzate «"Mostra analisi" accende la nuvola se e' spenta» (accesa). Solo C#.
+
+321) {3D} appena aperta, nuvola piatta per qualche secondo (registro e diario del 7/12 09:51, change 320). La prima
+     ricerca della matrice di Revit della sessione (09:51:27,7, nessuna posizione ancora buona) ha preso «b0 riga 16»:
+     passa il controllo della camera ma non e' la camera di Revit, e la nuvola e' stata disegnata piatta per circa
+     2,8 s, fino al controllo dopo 30 segnali (09:51:30,5: fallito, ricerca: riga 15, poi tutto giusto). Due rimedi:
+     (1) la posizione buona per le viste 3D e per piante/sezioni si salva tra le sessioni: la libreria la da' al plugin
+     (PdGetGoodMatrix), il plugin la scrive ogni 10 s se cambia in matrice.txt nella cartella del registro e all'avvio
+     la ridà (PdSetGoodMatrix, solo dove la sessione non ne ha ancora una); la prima ricerca la prova per prima con il
+     controllo della 316 (riga nel registro «posizione della matrice di Revit dalla sessione precedente»). (2) Dopo una
+     ricerca che non ha usato una posizione gia' buona, la matrice si controlla a ognuno dei primi 10 segnali invece che
+     ogni 30; se fallisce in quei 10 quella posizione non si riprova nella vista. Rapporto DirectX: «matrice nuova
+     controllata a ogni segnale: acceso, posizioni scartate N». Opzione in Avanzate «Matrice appena trovata:
+     controllala subito» (accesa; PdSetFreshMatrixCheck); il salvataggio tra le sessioni si usa se e' accesa «Cambio di
+     vista: tieni la matrice che ha gia' funzionato» (316). Non sposta nuvola ne' modello. Vanno ricompilati plugin e
+     PdRender.dll.
