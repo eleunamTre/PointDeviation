@@ -24,7 +24,7 @@ namespace PointDeviation
         private const int MinRefreshMs = 150;
         private const int MinRefreshFlatMs = 700;
         private const int ZoomSettleMs = 150;
-        private static long _lastRefresh, _zoomTick, _lastVisLog;
+        private static long _lastRefresh, _zoomTick, _zoomPollTick, _lastVisLog, _lastHidLog;
         private static bool _zoomDirty;
 
         public static void Register()
@@ -90,7 +90,11 @@ namespace PointDeviation
                 bool shown = CloudShownIn(app.ActiveUIDocument);
 
                 long now = Environment.TickCount;
-                if (ZoomCache.Update(app.ActiveUIDocument)) { _zoomDirty = true; _zoomTick = now; }
+                if (now - _zoomPollTick >= 40)
+                {
+                    _zoomPollTick = now;
+                    if (ZoomCache.Update(app.ActiveUIDocument)) { _zoomDirty = true; _zoomTick = now; }
+                }
 
                 // Piante, sezioni e prospetti: RefreshActiveView ridisegna tutta la vista, anche griglie, simboli e
                 // annotazioni, che si vedono lampeggiare (registro 13/11 17:59: «a ogni zoom si ricaricano tutti gli
@@ -255,6 +259,13 @@ namespace PointDeviation
             return d != null && d.Style != null && d.Style.NeedsTransparentPass;
         }
 
+        private static void ViewOffFor(View view)
+        {
+            long offId = -1;
+            try { View av = view.Document != null ? view.Document.ActiveView : null; if (av != null && av.Id != view.Id) offId = view.Id.Value; } catch { }
+            NativeProbe.ViewOff(offId);
+        }
+
         public bool CanExecute(View view)
         {
             try
@@ -265,9 +276,9 @@ namespace PointDeviation
                 // anteprime (editor tipo, famiglie): vista del progetto non aperta in nessuna finestra
                 if (!ZoomCache.IsOpen(view)) return false;
                 DocumentData d = Data(view);
-                // voce 223: vista aperta in cui il plugin non disegna piu' (nuvola spenta o nascosta): la libreria smette di
-                // ridisegnare l'ultimo elenco nei fotogrammi senza il plugin (restava a schermo l'ultima nuvola)
-                if (d == null || d.Style == null || !d.Style.Visible || d.Layers.Count == 0) { NativeProbe.ViewOff(view.Id.Value); return false; }
+                // voce 223, 322: vista aperta in cui il plugin non disegna piu' (nuvola spenta o nascosta): se e' la vista
+                // attiva si svuota subito (-1), se e' un'altra scheda sullo sfondo la libreria non tocca la vista attiva
+                if (d == null || d.Style == null || !d.Style.Visible || d.Layers.Count == 0) { ViewOffFor(view); return false; }
                 long now = Environment.TickCount;
                 if (now - _lastVisLog > 10000)
                 {
@@ -275,8 +286,12 @@ namespace PointDeviation
                     foreach (CloudLayer l in d.Layers) Log.Debug("Visibilità", "«" + l.Name + "» in «" + view.Name + "»: " + l.VisibilityDiag(view));
                 }
                 foreach (CloudLayer l in d.Layers) if (l.VisibleIn(view)) return true;
-                foreach (CloudLayer l in d.Layers) Log.Debug("Visibilità", "«" + l.Name + "» non disegnata in «" + view.Name + "»: " + l.HiddenReason(view));
-                NativeProbe.ViewOff(view.Id.Value);
+                if (now - _lastHidLog > 10000)
+                {
+                    _lastHidLog = now;
+                    foreach (CloudLayer l in d.Layers) Log.Debug("Visibilità", "«" + l.Name + "» non disegnata in «" + view.Name + "»: " + l.HiddenReason(view));
+                }
+                ViewOffFor(view);
                 return false;
             }
             catch { return false; }

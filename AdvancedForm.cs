@@ -62,6 +62,9 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _flatHoverRestore = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _fastMatrix = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _otherBuf = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+        private readonly System.Windows.Forms.CheckBox _diagSeq = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 322
+        private readonly System.Windows.Forms.CheckBox _faroScissor = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+        private readonly System.Windows.Forms.CheckBox _skipDupSig = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _uniform = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
 
         private static readonly string[][] Levels =
@@ -191,6 +194,9 @@ namespace PointDeviation
             _probe.Text = L.T("Prova DirectX (sperimentale)");
             p.Controls.Add(_probe);
             p.Controls.Add(Note(L.T("Carica la libreria PdRender.dll e scrive nel registro, ogni 5 secondi, se il disegno di Revit passa da un contesto DirectX 11 che possiamo usare. Non cambia la visualizzazione. Serve Revit riavviato dopo l'attivazione.")));
+            _diagSeq.Text = L.T("Registra nel diario le sequenze DirectX (rallenta)");
+            p.Controls.Add(_diagSeq);
+            p.Controls.Add(Note(L.T("Spento (consigliato): non legge la profondità dalla scheda video durante la navigazione (ogni lettura ferma il disegno per decine di millisecondi). Acceso: ogni 15 secondi registra nel diario dei fotogrammi una sequenza completa di 12 immagini per indagare un difetto di profondità.")));
             // voce 309
             var reload = new Button { Text = L.T("Ricarica PdRender.dll"), AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
             reload.Click += (s2, e2) => { NativeProbe.RequestReload(); reload.Text = L.T("Ricarica chiesta: guarda il registro"); };
@@ -297,6 +303,9 @@ namespace PointDeviation
             _skipOpaque.Text = L.T("Passaggio del mouse: salta la nuvola al faro (304, 315)");
             p.Controls.Add(_skipOpaque);
             p.Controls.Add(Note(L.T("Spento (consigliato): la nuvola si disegna sempre al posto del faro, anche nelle immagini del passaggio del mouse e anche trasparente, sotto i riempimenti che Revit disegna dopo: il faro arriva solo quando Revit ridisegna davvero la nuvola in quella immagine. Acceso: nel passaggio del mouse si salta come nelle voci 304 e 315. Non sposta né la nuvola né il modello.")));
+            _faroScissor.Text = L.T("In pianta e sezione: rispetta le forbici di Revit al faro");
+            p.Controls.Add(_faroScissor);
+            p.Controls.Add(Note(L.T("Solo con «nuvola nello stesso punto dell'RCP». Acceso (consigliato): nelle immagini in cui Revit ridisegna solo un rettangolo attorno al cursore, la nuvola al posto del faro resta dentro quel rettangolo e non copre i riempimenti già disegnati nel resto della vista. Non sposta né la nuvola né il modello. Spento: come prima.")));
             _freshM.Text = L.T("Matrice appena trovata: controllala subito");
             p.Controls.Add(_freshM);
             p.Controls.Add(Note(L.T("Acceso (consigliato): una posizione della matrice di Revit trovata con la ricerca (non una già buona) si controlla a ognuno dei primi 10 disegni invece che ogni 30; se fallisce subito non si riprova in quella vista. Evita qualche secondo di nuvola piatta o storta all'apertura di una vista. La posizione buona si salva anche per la sessione successiva (matrice.txt nella cartella del registro; si usa se «Cambio di vista: tieni la matrice che ha già funzionato» è acceso). Non sposta né la nuvola né il modello.")));
@@ -309,6 +318,9 @@ namespace PointDeviation
             _otherBuf.Text = L.T("Ignora i segnali di un altro passaggio di Revit");
             p.Controls.Add(_otherBuf);
             p.Controls.Add(Note(L.T("Solo con il disegno con shader. Acceso (consigliato): se Revit disegna il segnale del plugin più volte per immagine con buffer diversi (succede in 3D), si usa solo quello con la camera già trovata, invece di cercarla di nuovo ogni volta (la nuvola spariva per secondi). Spento: come prima.")));
+            _skipDupSig.Text = L.T("Salta il doppio disegno nello stesso fotogramma");
+            p.Controls.Add(_skipDupSig);
+            p.Controls.Add(Note(L.T("Solo con il disegno con shader. Acceso (consigliato): in 3D Revit chiama il segnale del plugin due volte per ogni fotogramma sullo stesso buffer e con la stessa camera; il secondo disegno identico si salta, dimezzando il lavoro della scheda video nei fotogrammi completi. Non sposta né la nuvola né il modello. Spento: disegna a ogni segnale come prima.")));
             _flatPost.Text = L.T("In pianta e sezione: nuvola sotto i riempimenti del modello");
             p.Controls.Add(_flatPost);
             p.Controls.Add(Note(L.T("Solo con il disegno con shader. Acceso (consigliato): in piante, sezioni e prospetti Revit decide cosa sta sopra con l'ordine dei disegni, non con la profondità. Nelle immagini che Revit mostra mentre sposti, zoomi o passi col mouse la nuvola si disegna nello stesso punto dei fotogrammi completi (prima dei riempimenti del modello), invece che sopra tutto. Spento: in quelle immagini la nuvola può coprire il modello.")));
@@ -400,6 +412,9 @@ namespace PointDeviation
             _anaShow.Checked = !a.NoShowCloudWithAnalysis;
             _fastMatrix.Checked = !a.NoFastMatrixRetry;
             _otherBuf.Checked = !a.NoOtherBufferSkip;
+            _faroScissor.Checked = !a.NoFaroScissor;
+            _skipDupSig.Checked = !a.NoSkipDupSignal;
+            _diagSeq.Checked = a.DiagSequences;
             _probe.Checked = a.NativeProbe;
             _shader.Checked = a.NativeShader;
         }
@@ -451,6 +466,9 @@ namespace PointDeviation
             a.NoShowCloudWithAnalysis = !_anaShow.Checked;
             a.NoFastMatrixRetry = !_fastMatrix.Checked;
             a.NoOtherBufferSkip = !_otherBuf.Checked;
+            a.NoFaroScissor = !_faroScissor.Checked;
+            a.NoSkipDupSignal = !_skipDupSig.Checked;
+            a.DiagSequences = _diagSeq.Checked;
             a.NativeProbe = _probe.Checked;
             a.NativeShader = _shader.Checked;
             a.Save();

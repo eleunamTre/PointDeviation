@@ -660,6 +660,14 @@ namespace PointDeviation
             d["Centro X"] = "Center X";
             d["Centro Y"] = "Center Y";
             d["Centro Z"] = "Center Z";
+
+            // voce 322
+            d["Registra nel diario le sequenze DirectX (rallenta)"] = "Record DirectX sequences in the frame diary (slower)";
+            d["Spento (consigliato): non legge la profondità dalla scheda video durante la navigazione (ogni lettura ferma il disegno per decine di millisecondi). Acceso: ogni 15 secondi registra nel diario dei fotogrammi una sequenza completa di 12 immagini per indagare un difetto di profondità."] = "Off (recommended): does not read depth back from the graphics card while navigating (each readback stalls drawing for tens of milliseconds). On: every 15 seconds records a full 12-image sequence in the frame diary to investigate a depth issue.";
+            d["In pianta e sezione: rispetta le forbici di Revit al faro"] = "In plan and section: respect Revit's scissor rectangle at the beacon";
+            d["Solo con «nuvola nello stesso punto dell'RCP». Acceso (consigliato): nelle immagini in cui Revit ridisegna solo un rettangolo attorno al cursore, la nuvola al posto del faro resta dentro quel rettangolo e non copre i riempimenti già disegnati nel resto della vista. Non sposta né la nuvola né il modello. Spento: come prima."] = "Only with «cloud at the same point as RCP». On (recommended): in images where Revit only redraws a rectangle around the cursor, the cloud drawn in place of the beacon stays inside that rectangle and does not paint over fills already drawn in the rest of the view. Moves neither the cloud nor the model. Off: as before.";
+            d["Salta il doppio disegno nello stesso fotogramma"] = "Skip duplicate draw in the same frame";
+            d["Solo con il disegno con shader. Acceso (consigliato): in 3D Revit chiama il segnale del plugin due volte per ogni fotogramma sullo stesso buffer e con la stessa camera; il secondo disegno identico si salta, dimezzando il lavoro della scheda video nei fotogrammi completi. Non sposta né la nuvola né il modello. Spento: disegna a ogni segnale come prima."] = "Only with shader drawing. On (recommended): in 3D Revit calls the plugin's marker twice per frame on the same buffer with the same camera; the second identical draw is skipped, halving graphics card work on complete frames. Moves neither the cloud nor the model. Off: draws on every marker as before.";
         }
     }
 }

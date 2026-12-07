@@ -1671,16 +1671,18 @@ namespace PointDeviation
                 TileCpu cpu = Volatile.Read(ref Cpu[i]);
                 if (cpu == null)
                 {
-                    if (_nUp[i] != null) { NativeProbe.Free(NativeId, i); _nUp[i] = null; _nUpTotal -= _nUpPts[i]; _nUpPts[i] = 0; }
-                    if (want[i] > 0) { notLoaded++; _nMissing.Add(i); }
-                    continue;
+                    if (_nUp[i] != null) { NativeProbe.Free(NativeId, i); _nUp[i] = null; _nUpTotal -= _nUpPts[i]; _nUpPts[i] = 0; _nUpKey[i] = 0; }
                 }
-                if (want[i] <= 0)
-                {
-                    if (_nUp[i] != null && (tight || now - _nUpTick[i] > 20000))
-                    { NativeProbe.Free(NativeId, i); _nUp[i] = null; _nUpTotal -= _nUpPts[i]; _nUpPts[i] = 0; _nUpKey[i] = 0; }
-                    continue;
-                }
+                else if (want[i] <= 0 && _nUp[i] != null && (tight || now - _nUpTick[i] > 20000))
+                { NativeProbe.Free(NativeId, i); _nUp[i] = null; _nUpTotal -= _nUpPts[i]; _nUpPts[i] = 0; _nUpKey[i] = 0; }
+            }
+            int drawCount = IsOctree ? _orderN : n;
+            for (int oi = 0; oi < drawCount; oi++)
+            {
+                int i = IsOctree ? _order[oi] : oi;
+                if (want[i] <= 0) continue;
+                TileCpu cpu = Volatile.Read(ref Cpu[i]);
+                if (cpu == null) { notLoaded++; _nMissing.Add(i); continue; }
                 _nUpTick[i] = now;
                 // voce 206: distanze o normali non ancora pronte: si disegna quello che c'era (o l'antenato), si carica
                 // quando sono pronte (prima si caricava subito, con i colori sbagliati)
@@ -1805,8 +1807,10 @@ namespace PointDeviation
             int n = Tiles.Length;
             if (_upFail.Length != n) _upFail = new bool[n]; else Array.Clear(_upFail, 0, n);
             _upIdx.Clear(); _upCpu.Clear(); _upKey.Clear();
-            for (int i = 0; i < n && uploadBudget > 0; i++)
+            int count = IsOctree ? _orderN : n;
+            for (int oi = 0; oi < count && uploadBudget > 0; oi++)
             {
+                int i = IsOctree ? _order[oi] : oi;
                 if (want[i] <= 0) continue;
                 TileCpu cpu = Volatile.Read(ref Cpu[i]);
                 if (cpu == null || !ReadyFor(cpu, st)) continue;

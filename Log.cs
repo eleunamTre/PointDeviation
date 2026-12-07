@@ -300,6 +300,9 @@ namespace PointDeviation
         [DataMember] public bool MeshSmallElements; // voce 314: spento = elementi sotto 30 cm fuori dalla mesh
         [DataMember] public bool NoShowCloudWithAnalysis;   // voce 320: spento = «Mostra analisi» accende la nuvola spenta
         [DataMember] public bool NoFreshMatrixCheck;   // voce 321: spento = matrice nuova controllata ai primi 10 segnali
+        [DataMember] public bool NoFaroScissor;     // voce 322: spento = al faro in pianta e sezione rispetta le forbici di Revit
+        [DataMember] public bool NoSkipDupSignal;   // voce 322: spento = salta il secondo segnale identico nello stesso fotogramma 3D
+        [DataMember] public bool DiagSequences;     // voce 322: spento = non registrare da solo le sequenze DirectX ogni 15 s
         [DataMember] public bool NoCamJumpLog;      // voce 319: spento = salti della vista scritti nel registro
         [DataMember] public bool HoverSkipOpaque;   // voci 317-318: spento = si disegna sempre al faro
         [DataMember] public bool NoKnownMatrixLenient;   // voce 316: spento = posizione della matrice gia' buona accettata se e' una proiezione sensata
@@ -374,7 +377,7 @@ namespace PointDeviation
     internal static class BuildInfo
     {
         /// <summary>Ultima voce di MODIFICHE.txt compresa in questa versione (da aggiornare a ogni voce).</summary>
-        public const int Change = 321;
+        public const int Change = 322;
 
         public static string Describe()
         {

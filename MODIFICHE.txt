@@ -2185,3 +2185,52 @@ Ottava tornata (28/10/2026): octree
      controllala subito» (accesa; PdSetFreshMatrixCheck); il salvataggio tra le sessioni si usa se e' accesa «Cambio di
      vista: tieni la matrice che ha gia' funzionato» (316). Non sposta nuvola ne' modello. Vanno ricompilati plugin e
      PdRender.dll.
+
+322) Ramo beta — tornata 1: correzioni per pianta, sezione e 3D ed eliminazione dei blocchi sulla scheda video (analisi di
+     PointDeviation.log e PointDeviation-frames.log fino alla modifica 321).
+     - Pianta e sezione, passaggio del mouse senza faro: in HookPresent e HookPresent1 SceneImageLog veniva chiamata prima
+       di FallbackAtPresent e azzerava g_sceneDraws lasciando g_sceneDrawn = true; un istante dopo FallbackAtPresent
+       vedeva HoverImage() = false e disegnava la nuvola sopra ai riempimenti e all'interfaccia in 200 immagini su 200 di
+       passaggio del mouse senza faro (mentre il diario aveva appena scritto «passaggio_mouse_niente_ripiego»). Ora
+       FallbackAtPresent gira prima (con g_sceneDraws ancora valido) e SceneImageLog registra l'esito reale dopo.
+     - Pianta, sezione e 3D, altre finestre e schede aperte: i Present di swap chain secondarie (anteprime 386x487, altre
+       schede aperte: 2.498 «altra_swapchain» e 189 «altra_finestra» nei diari) azzeravano la fotografia del faro, la
+       copia della profondita' e lo stato della scena della vista attiva prima di essere scartati, producendo migliaia di
+       falsi «ripiego_sopra_tutto». Ora le swap chain non appartenenti alla finestra attiva si scartano in testa a
+       FallbackAtPresent senza toccare lo stato della vista attiva. Inoltre PdViewOff ignora le chiamate di CanExecute
+       provenienti da schede aperte sullo sfondo (come «Vista 1» con nuvola nascosta), svuotando l'elenco solo per la
+       vista attiva (-1 o id corrente).
+     - Pianta e sezione, forbici al faro: DrawFaro e FaroLate passavano sc = nullptr a DrawAtPresent, spegnendo le
+       forbici attive di Revit e disegnando la nuvola su tutta la scena anche fuori dal rettangolo sporco del passaggio
+       del mouse, sopra ai riempimenti gia' finiti. Ora leggono e rispettano finestra e forbici attive di Revit (opzione
+       in Avanzate «In pianta e sezione: rispetta le forbici di Revit al faro», accesa; PdSetFaroScissor).
+     - Sezioni e viste ritagliate da ferme: Revit tiene sempre le forbici sul riquadro della vista; a camera ferma ogni
+       fotogramma veniva segnato come parziale (g_partial = true) e PdShaderEndFrame scartava sempre il nuovo elenco,
+       lasciando il dettaglio congelato o buchi nei blocchi ricaricati (DropSrv). Ora il riquadro fisso della vista
+       (g_cropRect) si distingue dalle forbici del mouse, e PdShaderEndFrame tiene l'elenco vecchio solo se e' davvero
+       ristretto (< 90%) e nessun blocco e' stato ricaricato o liberato.
+     - Riconoscimento e controllo della matrice di Revit: il plugin invia anche l'asse verticale della camera (Up, HalfH)
+       e lo spostamento del riquadro prospettico (OffU, OffV; PdSetCameraUp). Score e ScoreKnown verificano segno e
+       allineamento di X e Y nello schermo e che la profondita' cresca lungo la vista (scartando subito righe piatte come
+       «b0 riga 16» con z costante = 1). CheckMatrix usa ScoreKnown sulle posizioni gia' confermate buone, riusa un unico
+       buffer di appoggio (g_chkStg) e non consuma i 10 controlli di g_mFreshN mentre la camera e' ferma.
+     - Doppio segnale e ordine del segnale in 3D: nei fotogrammi completi 3D Revit chiama il segnale due volte sullo
+       stesso buffer e con la stessa camera (156 segnali per 78 fotogrammi completi nel diario); il secondo disegno
+       identico ora si salta («M;salto=doppio_segnale», contatore nel rapporto DirectX; opzione in Avanzate «Salta il
+       doppio disegno nello stesso fotogramma», accesa; PdSetSkipDupSignal), salvo pulizia intermedia del buffer. Inoltre
+       DrawMarker viene emesso a fine EndFrame invece che in Begin, dopo caricamento dei blocchi, piani di ritaglio e
+       opacita'; caricamento e disegno in CloudLayer seguono l'ordine di priorita' (_order: livelli grossolani e centro
+       vista prima).
+     - Falsi positivi di profondita' e salti camera: GpuCollect ignora la passata dei soli punti trasparenti dei link
+       (sel = 2) e disattiva la profondita' per 400 ms solo dopo 2 immagini interrotte consecutive a zero pixel quando
+       l'ultimo fotogramma completo della stessa vista aveva > 5.000 pixel visibili; g_goodSlot si aggiorna solo con
+       pixel > 0. CamWatch ignora in prospettiva gli spostamenti del solo piano del pivot d'orbita a occhio e direzione
+       fermi.
+     - Blocchi GPU->CPU eliminati: le sequenze diagnostiche di 12 immagini ogni 15 s (lettura sincrona della profondita')
+       partono solo se attivate da Avanzate › Diagnostica («Registra nel diario le sequenze DirectX (rallenta)», spenta
+       di serie; PdSetDiagSeq). Lo scarto di profondita' MeshVsRevit si scala analiticamente con lo zoom invece di
+       rileggere due buffer di profondita' a schermo intero ogni 700 ms o a ogni 5% di zoom; DepthGrid riusa la texture
+       di appoggio; SceneColor gira solo col diario attivo; X;senza_faro non scrive righe vuote a nuvola spenta; il
+       controllo dello zoom in Idling e' limitato a 25 volte al secondo (40 ms).
+     Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
+
