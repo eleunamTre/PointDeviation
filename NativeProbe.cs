@@ -106,6 +106,10 @@ namespace PointDeviation
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetDiagSeq(int on);
         private static void PdSetDiagSeq(int on) { PdLib.Get<D_PdSetDiagSeq>("PdSetDiagSeq")(on); }
         private static bool _v322Missing;
+        // voce 323: attivazione vista senza svuotare la vista nuova gia' disegnata
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdViewActivated(long viewId);
+        private static void PdViewActivated(long viewId) { PdLib.Get<D_PdViewActivated>("PdViewActivated")(viewId); }
+        private static bool _v323Missing;
         private static bool _markerPending;
         private static string _goodSaved;
         private static int _goodTick;
@@ -290,6 +294,18 @@ namespace PointDeviation
         public static void Free(int layer, int node) { try { PdShaderFree(layer, node); } catch { } }
         /// <summary>Voce 223: il plugin non disegna piu' in questa vista; se e' quella della libreria, elenco vuoto.</summary>
         public static void ViewOff(long viewId) { if (_state > 0) try { PdViewOff(viewId); } catch { } }
+        /// <summary>Voce 323: attivazione della vista: dimentica quella precedente solo se non stiamo gia' disegnando la nuova.</summary>
+        public static void ViewActivated(long viewId)
+        {
+            if (_state <= 0) return;
+            if (!_v323Missing)
+            {
+                try { PdViewActivated(viewId); return; }
+                catch (EntryPointNotFoundException) { _v323Missing = true; Log.Write("DirectX", "PdRender.dll senza PdViewActivated: ricompilare la libreria nativa (voce 323)"); }
+                catch { return; }
+            }
+            if (viewId < 0) ViewOff(-1);
+        }
         public static void Add(int layer, int node, int count, float spacing, float grow = 1f) { try { PdShaderAdd(layer, node, count, spacing, grow); } catch { } }
         /// <summary>Fine del fotogramma: l'elenco dei blocchi passa al disegno. Raggio massimo come «Dimensione punti» (100% ≈ 5 px).</summary>
         public static void EndFrame(Style st, bool on)
@@ -413,7 +429,7 @@ namespace PointDeviation
                 }
                 _state = 0;
                 _ptAlphaMissing = _meshMissing = _meshTolMissing = _flatFixMissing = _flatFaroDepthMissing = _flatFaroKeepMissing = false;
-                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v322Missing = false;
+                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v322Missing = _v323Missing = false;
                 _flatFaroMissing = _flatPostMissing = _flatSimpleMissing = _flatMissing = false;
                 _meshSent = null; _meshAny = false; _shaderWasOn = false; _markerPending = false;
                 HybridServer.ResetNativeKeys();
@@ -526,7 +542,7 @@ namespace PointDeviation
                     try
                     {
                         PdSetFaroScissor(AdvancedSettings.Current.NoFaroScissor ? 0 : 1);
-                        PdSetSkipDupSignal(AdvancedSettings.Current.NoSkipDupSignal ? 0 : 1);
+                        PdSetSkipDupSignal(0);
                         PdSetDiagSeq(AdvancedSettings.Current.DiagSequences ? 1 : 0);
                     }
                     catch (EntryPointNotFoundException) { _v322Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFaroScissor: ricompilare la libreria nativa (voce 322)"); }

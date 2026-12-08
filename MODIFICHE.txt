@@ -2234,3 +2234,30 @@ Ottava tornata (28/10/2026): octree
        controllo dello zoom in Idling e' limitato a 25 volte al secondo (40 ms).
      Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
 
+323) Ramo beta — tornata 2: correzione del doppio segnale in 3D, faro nell'intervallo di vista 2D e zero ripieghi sopra
+     i riempimenti in pianta e sezione (analisi di PointDeviation.log fino alla modifica 322).
+     - Vista 3D, regressione del «doppio segnale» nella 322: nei fotogrammi completi 3D Revit chiama il segnale due
+       volte sullo stesso buffer di destinazione/profondita' e con la stessa camera, e tra il primo e il secondo passaggio
+       sovrascrive la scena con un disegno a schermo intero senza chiamare Clear («pulizie 0» nel registro). Saltando il
+       secondo segnale (68 volte su 68 nella 322), il disegno della prima passata restava coperto e la nuvola spariva in
+       tutti i fotogrammi completi. Il salto del secondo segnale e' ora spento e tolto da Avanzate (PdSetSkipDupSignal
+       mantenuta per compatibilita' ABI ma sempre inattiva).
+     - Pianta e sezione, faro fuori dall'intervallo di vista (View Range / riquadro di sezione): i 41 punti del faro
+       stavano solo al centro geometrico 3D della nuvola intera; in piani superiori o inferiori (come 010_1_2_FFL) o
+       sezioni fuori da quel punto Revit scartava tutti i punti del faro e la nuvola passava al ripiego sopra tutto.
+       Ora NativeClouds.PdAccess.BeaconPtsFor sceglie un punto dei blocchi dell'octree che interseca il filtro di
+       Revit della vista (solo in memoria sull'indice dell'octree, stesso conteggio fisso di 41 punti).
+     - Pianta e sezione, eliminati gli ultimi ripieghi «sopra tutto»:
+       * FaroCovers() copre tutti i fotogrammi senza ridisegno della scena (!g_sceneDrawn) anche quando g_sceneRes e'
+         ancora nullo, e HoverNoFaro() copre tutti i ridisegni parziali con le forbici (!g_drawnThisFrame && g_sceneScOn)
+         anche prima della prima scena completa o con >= 60 disegni di scena (come in Sezione 0).
+       * ShaderDraw (in vista piana) e DrawFaro registrano la texture della scena fin dal primo fotogramma; DrawFaro e
+         FaroLate passano correttamente a DrawAtPresent il flag di camera intera dal faro.
+       * App.OnViewActivated chiama NativeProbe.ViewActivated(viewId / -1): se la nuova vista ha gia' disegnato un
+         fotogramma prima dell'evento, lo stato nativo non viene svuotato; ClearForNewView, PdViewOff e OnPresentEnd
+         riallineano e azzerano in modo coerente lo stato di pianta/sezione.
+     - Diagnostica CamWatch: in vista 3D la distanza del centro inquadrato tiene conto del raggio di vista attorno al
+       pivot d'orbita e scala la soglia di rotazione con il tempo trascorso, evitando falsi «salto della vista» durante
+       le normali orbite col mouse.
+     Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
+

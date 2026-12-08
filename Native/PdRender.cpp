@@ -209,7 +209,15 @@ extern "C" __declspec(dllexport) void PdSetFlatFaroDepth(int on) { g_noFaroDss =
 // voce 299: in pianta e sezione, nelle immagini in cui Revit non ridisegna la scena (passaggio del mouse) l'immagine
 // della scena tenuta da Revit contiene gia' la nuvola disegnata al faro: ridisegnarla sopra l'interfaccia la metteva
 // sopra i riempimenti del modello un'immagine si' e una no. Si ridisegna solo se Revit ha ridisegnato la scena senza faro.
-static void* g_sceneRes = nullptr; static bool g_sceneBound = false, g_sceneDrawn = false, g_noFaroKeep = false; static long g_faroKept = 0;
+static void* g_sceneRes = nullptr; static bool g_sceneBound = false, g_sceneDrawn = false, g_drawnThisFrame = false, g_fbDrewLast = false, g_noFaroKeep = false; static long g_faroKept = 0;
+static bool IsWindowImage(ID3D11Resource* r);
+static void NoteFlatScene(ID3D11RenderTargetView* rt)
+{
+    if (!rt) return;
+    ID3D11Resource* sr = nullptr; rt->GetResource(&sr);
+    if (sr && !IsWindowImage(sr)) { g_sceneRes = sr; g_sceneBound = true; g_sceneDrawn = true; }
+    if (sr) sr->Release();
+}
 // voce 300 (diagnostica): per ogni immagine in pianta/sezione, quanti disegni di Revit vanno nella scena, con quali
 // forbici, a che punto arriva il faro e come si e' disegnata la nuvola (al faro, scena tenuta, ripiego sopra tutto)
 static long g_sceneDraws = 0, g_sceneFaroAt = -1, g_scenePartNoFaro = 0, g_sceneFullNoFaro = 0; static long long g_sceneFirst = -1;
@@ -256,7 +264,7 @@ extern "C" __declspec(dllexport) void PdSetFlatHoverSkip(int on) { g_hoverSkipMo
 static bool g_faroLateOn = true; static bool g_faroPend = false, g_faroLateNow = false; static float g_faroPendCam[32];
 static ID3D11DepthStencilState* g_faroPendDss = nullptr; static UINT g_faroPendRef = 0;
 static D3D11_VIEWPORT g_faroPendVp = {}; static bool g_faroPendHasVp = false;
-static D3D11_RECT g_faroPendSc = {}; static bool g_faroPendHasSc = false;
+static D3D11_RECT g_faroPendSc = {}; static bool g_faroPendHasSc = false; static bool g_faroPendWhole = false;
 static long g_faroLate = 0, g_faroPendDrop = 0;
 static const long FaroLateDraws = 5;
 extern "C" __declspec(dllexport) void PdSetFaroLate(int on) { g_faroLateOn = on != 0; }
@@ -273,7 +281,14 @@ extern "C" __declspec(dllexport) void PdSetFaroLate(int on) { g_faroLateOn = on 
 static bool g_skipOpaque = false;
 static void* g_mainSceneRes = nullptr;
 extern "C" __declspec(dllexport) void PdSetHoverSkipOpaque(int on) { g_skipOpaque = on != 0; }
-static void FaroPendClear() { g_faroPend = false; g_faroPendHasVp = false; g_faroPendHasSc = false; if (g_faroPendDss) { g_faroPendDss->Release(); g_faroPendDss = nullptr; } }
+static void FaroPendClear() { g_faroPend = false; g_faroPendHasVp = false; g_faroPendHasSc = false; g_faroPendWhole = false; if (g_faroPendDss) { g_faroPendDss->Release(); g_faroPendDss = nullptr; } }
+static void ResetFlatFrameState()
+{
+    g_faroDrawn = false; g_sceneDrawn = false;
+    g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1;
+    g_bakArm = false; g_bakRestored = false; g_fbDrewLast = false;
+    FaroPendClear(); g_faroLateNow = false;
+}
 // voce 304 (c): sezione lenta a comparire (5,7 s con «matrice non pronta» dopo il cambio di vista): se la prima ricerca
 // non trovava la matrice, la si ripeteva solo un segnale ogni 30, e in una vista ferma il segnale arriva ogni 0,7 s.
 // Ora, dopo un cambio di vista, si riprova a ogni segnale per i primi 20 tentativi, poi uno ogni 5.
@@ -292,7 +307,8 @@ static void GoodSwap(bool flat);
 extern "C" __declspec(dllexport) void PdSetFlatFaroDraw(int on) { g_noFaroDraw = on == 0; }
 static bool FaroMode() { return g_flatView && !g_noFaroDraw; }
 static bool HoverImage() { return !g_noHoverFix && g_bigSceneGen == g_viewGen && g_sceneDrawn && g_sceneDraws > 0 && g_sceneDraws < HoverSceneMax; }   // voce 303
-static bool FaroCovers() { return FaroMode() && (g_faroDrawn || (!g_noFaroKeep && g_sceneRes && !g_sceneDrawn) || HoverImage()); }
+static bool HoverNoFaro() { return !g_noHoverFix && !g_faroDrawn && g_sceneDrawn && g_sceneDraws > 0 && ((g_sceneScOn && !g_drawnThisFrame) || HoverImage()); }   // voce 323
+static bool FaroCovers() { return FaroMode() && (g_faroDrawn || (!g_noFaroKeep && !g_sceneDrawn) || HoverNoFaro()); }
 extern "C" __declspec(dllexport) void PdSetFlatView(int flat, int useBeacon) { if ((flat != 0) != g_flatView) GoodSwap(flat != 0); g_flatView = flat != 0; g_flatBeacon = useBeacon != 0; }
 extern "C" __declspec(dllexport) void PdSetView(long long viewId)
 {
@@ -309,9 +325,9 @@ extern "C" __declspec(dllexport) void PdSetCameraUp(const float* u, float halfH,
     if (u) for (int i = 0; i < 3; i++) g_camUp[i] = u[i];
     g_camHH = halfH; g_camOffU = offU; g_camOffV = offV;
 }
-static bool g_noFaroScissor = false, g_noDupSkip = false;
+static bool g_noFaroScissor = false, g_noDupSkip = true;
 extern "C" __declspec(dllexport) void PdSetFaroScissor(int on) { g_noFaroScissor = on == 0; }
-extern "C" __declspec(dllexport) void PdSetSkipDupSignal(int on) { g_noDupSkip = on == 0; }
+extern "C" __declspec(dllexport) void PdSetSkipDupSignal(int on) { (void)on; g_noDupSkip = true; }   // voce 323: in 3D Revit sovrascrive il primo passaggio con un disegno a schermo intero, mai saltare il secondo
 
 // punteggio di una trasformazione (una o due matrici): <0 se non è quella dal modello allo schermo
 static float Score(const float* A, int ta, const float* B, int tb, bool loose = false)
@@ -1284,7 +1300,6 @@ static void TrPresent(IDXGISwapChain* s, bool full, ID3D11DepthStencilView* fbDs
     else if (g_trArm && !g_trDone) { g_trArm = false; g_trRec = true; g_trLen = 0; g_trBuf[0] = 0; g_trN = 0; g_trDraws = 0; g_trSrvSig = -1; }
 }
 static UINT g_fbW = 0, g_fbH = 0;
-static bool g_drawnThisFrame = false;
 static ID3D11Buffer* g_fbMat = nullptr;
 static long g_fbNormal = 0, g_fbDrawn = 0, g_fbNoMat = 0, g_fbOther = 0, g_fbAgree = 0, g_fbCompared = 0, g_fbRejected = 0;
 static int MatFloats() { return g_mOff2 >= 0 ? 32 : 16; }
@@ -1576,7 +1591,6 @@ static int BestValidCand()
 static void* g_sigRtvRes = nullptr; static void* g_sigDsvRes = nullptr;
 static bool g_sigDrewPts = false; static float g_sigCam[32] = {}; static long g_dupSigSkipped = 0;
 static D3D11_RECT g_cropRect = {}; static long g_cropRectGen = -1;
-static bool g_fbDrewLast = false;   // voce 322: FallbackAtPresent ha davvero disegnato in questa immagine?
 
 static void ShaderDraw(ID3D11DeviceContext* c)
 {
@@ -1602,6 +1616,12 @@ static void ShaderDraw(ID3D11DeviceContext* c)
         if (rtv) { ID3D11Resource* rr = nullptr; rtv->GetResource(&rr); rtvRes = rr; if (rr) rr->Release(); rtv->Release(); }
         if (dsv) { ID3D11Resource* dr = nullptr; dsv->GetResource(&dr); dsvRes = dr; if (dr) dr->Release(); }
         if (g_fbDsv != dsv) { if (g_fbDsv) g_fbDsv->Release(); g_fbDsv = dsv; } else if (dsv) dsv->Release();
+        if (g_flatView && rtvRes && !IsWindowImage((ID3D11Resource*)rtvRes))   // voce 323: destinazione della scena nota gia' dal primo fotogramma
+        {
+            g_sceneRes = rtvRes; g_sceneBound = true; g_sceneDrawn = true;
+            if (!g_mainSceneRes) g_mainSceneRes = rtvRes;
+            g_bigSceneGen = g_viewGen;
+        }
         UINT nv = 1; c->RSGetViewports(&nv, &g_fbVp);
         g_drawnThisFrame = true;
         g_dzArm = true;
@@ -2335,9 +2355,10 @@ static bool BeaconCamera(float* raw);      // voce 302: definite piu' avanti
 static bool BeaconFlatDepth(float* raw);
 static void DrawFaro(ID3D11DeviceContext* c)
 {   // voce 297
-    if (!FaroMode() || g_faroDrawn || g_inOurDraw || !g_shaderOn || g_ready.empty() || !g_hasRef || g_refGen != g_viewGen) return;
+    if (!FaroMode() || g_faroDrawn || g_inOurDraw || !g_shaderOn) return;
     ID3D11RenderTargetView* rt = nullptr; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(1, &rt, &ds);
-    if (rt && ds)
+    if (rt) NoteFlatScene(rt);   // voce 323: riconosce la scena anche al primo fotogramma (prima che elenco o camera siano pronti)
+    if (rt && ds && !g_ready.empty() && g_hasRef && g_refGen == g_viewGen)
     {
         float cam[32]; memcpy(cam, g_refRaw, sizeof(cam));
         if (!g_noFaroCam)
@@ -2364,25 +2385,28 @@ static void DrawFaro(ID3D11DeviceContext* c)
         SavedState st; st.Save(c, true);
         g_uiRtv = rt; g_drawSrc = 4; g_noDepth = false;   // voce 298: fonte "faro" (misure come al segnale)
         if (!g_noFaroDss && rd) { g_faroDss = rd; g_faroDssRef = rref; }
-        { ID3D11Resource* sr = nullptr; rt->GetResource(&sr); g_sceneRes = sr; g_sceneBound = true; g_sceneDrawn = true;   // voce 299
-          if (sr && !g_noHoverFix && !g_hoverSkipMode)
-          {   // voce 303: copia della scena prima della nuvola, da rimettere se l'immagine risulta di passaggio del mouse
-              D3D11_RESOURCE_DIMENSION dim; sr->GetType(&dim);
-              if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
-              {
-                  D3D11_TEXTURE2D_DESC sd = {}; ((ID3D11Texture2D*)sr)->GetDesc(&sd);
-                  D3D11_TEXTURE2D_DESC bd = {}; if (g_sceneBak) g_sceneBak->GetDesc(&bd);
-                  if (!g_sceneBak || bd.Width != sd.Width || bd.Height != sd.Height || bd.Format != sd.Format || bd.SampleDesc.Count != sd.SampleDesc.Count || bd.MipLevels != sd.MipLevels || bd.ArraySize != sd.ArraySize)
-                  {
-                      if (g_sceneBak) { g_sceneBak->Release(); g_sceneBak = nullptr; }
-                      D3D11_TEXTURE2D_DESC nd = sd; nd.BindFlags = 0; nd.CPUAccessFlags = 0; nd.Usage = D3D11_USAGE_DEFAULT; nd.MiscFlags = 0;
-                      ID3D11Device* dv = nullptr; c->GetDevice(&dv);
-                      if (dv) { if (FAILED(dv->CreateTexture2D(&nd, nullptr, &g_sceneBak))) { g_sceneBak = nullptr; g_bakFail++; } dv->Release(); }
-                  }
-                  if (g_sceneBak) { c->CopyResource(g_sceneBak, sr); g_bakArm = true; }
-              }
-          }
-          if (sr) sr->Release(); }
+        if (!g_noHoverFix && !g_hoverSkipMode)
+        {   // voce 303: copia della scena prima della nuvola, da rimettere se l'immagine risulta di passaggio del mouse
+            ID3D11Resource* sr = nullptr; rt->GetResource(&sr);
+            if (sr)
+            {
+                D3D11_RESOURCE_DIMENSION dim; sr->GetType(&dim);
+                if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+                {
+                    D3D11_TEXTURE2D_DESC sd = {}; ((ID3D11Texture2D*)sr)->GetDesc(&sd);
+                    D3D11_TEXTURE2D_DESC bd = {}; if (g_sceneBak) g_sceneBak->GetDesc(&bd);
+                    if (!g_sceneBak || bd.Width != sd.Width || bd.Height != sd.Height || bd.Format != sd.Format || bd.SampleDesc.Count != sd.SampleDesc.Count || bd.MipLevels != sd.MipLevels || bd.ArraySize != sd.ArraySize)
+                    {
+                        if (g_sceneBak) { g_sceneBak->Release(); g_sceneBak = nullptr; }
+                        D3D11_TEXTURE2D_DESC nd = sd; nd.BindFlags = 0; nd.CPUAccessFlags = 0; nd.Usage = D3D11_USAGE_DEFAULT; nd.MiscFlags = 0;
+                        ID3D11Device* dv = nullptr; c->GetDevice(&dv);
+                        if (dv) { if (FAILED(dv->CreateTexture2D(&nd, nullptr, &g_sceneBak))) { g_sceneBak = nullptr; g_bakFail++; } dv->Release(); }
+                    }
+                    if (g_sceneBak) { c->CopyResource(g_sceneBak, sr); g_bakArm = true; }
+                }
+                sr->Release();
+            }
+        }
         g_sceneFaroAt = g_sceneDraws;   // voce 300
         g_faroAfterSig = g_drawnThisFrame ? 1 : 0;   // voce 301: segnale (camera di questa immagine) gia' arrivato?
         g_faroSameCam = g_hasPrevFaroCam && memcmp(cam, g_prevFaroCam, sizeof(cam)) == 0;   // voce 303
@@ -2399,8 +2423,9 @@ static void DrawFaro(ID3D11DeviceContext* c)
             if (rd && !g_noFaroDss) { g_faroPendDss = rd; rd->AddRef(); g_faroPendRef = rref; }
             g_faroPendHasVp = hasFVp; if (hasFVp) g_faroPendVp = fVp;
             g_faroPendHasSc = hasFSc; if (hasFSc) g_faroPendSc = fSc;
+            g_faroPendWhole = g_faroCamKind == 1;
         }
-        bool ok = hoverSkip ? false : DrawAtPresent(g_fbSwap, cam, ds, hasFSc ? &fSc : nullptr, false, -1, hasFVp ? &fVp : nullptr);
+        bool ok = hoverSkip ? false : DrawAtPresent(g_fbSwap, cam, ds, hasFSc ? &fSc : nullptr, g_faroCamKind == 1, -1, hasFVp ? &fVp : nullptr);
         g_faroDss = nullptr;
         if (rd) rd->Release();
         g_uiRtv = nullptr;
@@ -2417,6 +2442,7 @@ static void FaroLate(ID3D11DeviceContext* c)
     ID3D11DepthStencilState* pd = g_faroPendDss; UINT pref = g_faroPendRef; g_faroPendDss = nullptr; g_faroPend = false;
     D3D11_VIEWPORT pvp = g_faroPendVp; bool hasPVp = g_faroPendHasVp; g_faroPendHasVp = false;
     D3D11_RECT psc = g_faroPendSc; bool hasPSc = g_faroPendHasSc; g_faroPendHasSc = false;
+    bool pWhole = g_faroPendWhole; g_faroPendWhole = false;
     if (FaroMode() && !g_faroDrawn && !g_inOurDraw && g_shaderOn && !g_ready.empty() && g_hasRef && g_refGen == g_viewGen)
     {
         ID3D11RenderTargetView* rt = nullptr; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(1, &rt, &ds);
@@ -2427,7 +2453,7 @@ static void FaroLate(ID3D11DeviceContext* c)
             SavedState st; st.Save(c, true);
             g_uiRtv = rt; g_drawSrc = 4; g_noDepth = false;
             if (pd) { g_faroDss = pd; g_faroDssRef = pref; }
-            bool ok = DrawAtPresent(g_fbSwap, cam, ds, hasPSc ? &psc : nullptr, false, -1, hasPVp ? &pvp : nullptr);
+            bool ok = DrawAtPresent(g_fbSwap, cam, ds, hasPSc ? &psc : nullptr, pWhole, -1, hasPVp ? &pvp : nullptr);
             g_faroDss = nullptr; g_uiRtv = nullptr;
             st.Restore(c);
             if (ok) { g_faroDrawn = true; g_faroDraws++; g_faroLate++; g_faroLateNow = true; } else g_faroFail++;
@@ -3279,7 +3305,10 @@ static void ClearForNewView()
     g_fbSwap = nullptr; g_drawnThisFrame = false; g_keepOk = false; g_keepThisFrame = false; g_dzArm = false;
     g_partial = false; g_keepCamOk = false; g_keptOld = false;
     g_sigDrewPts = false; g_sigRtvRes = nullptr; g_sigDsvRes = nullptr;
-    g_cropRectGen = -1; g_intZeroOcc = 0; g_fbDrewLast = false;
+    g_cropRectGen = -1; g_intZeroOcc = 0;
+    g_sceneRes = nullptr; g_sceneBound = false; g_mainSceneRes = nullptr; g_bigSceneGen = -1;
+    g_hasPrevFaroCam = false; g_faroSameCam = false;
+    ResetFlatFrameState();
 }
 // voce 223: il plugin non disegna piu' nella vista (nuvola spenta o nascosta): niente da ridisegnare nei fotogrammi
 // senza il plugin, altrimenti restava a schermo l'ultima nuvola
@@ -3289,9 +3318,15 @@ static void ClearForNewView()
 extern "C" __declspec(dllexport) void PdViewOff(long long viewId)
 {
     if (viewId != -1 && viewId != g_mView) return;
-    g_ready.clear(); g_build.clear(); g_readyDropped = false; g_sceneRes = nullptr;
+    g_ready.clear(); g_build.clear(); g_readyDropped = false;
+    g_sceneRes = nullptr; g_sceneBound = false; ResetFlatFrameState();
     g_sigDrewPts = false; g_sigRtvRes = nullptr; g_sigDsvRes = nullptr;
     if (viewId == -1) { g_fbSwap = nullptr; g_drawnThisFrame = false; }
+}
+// voce 323: all'attivazione di una vista, dimentica quella precedente solo se non stiamo gia' disegnando questa vista
+extern "C" __declspec(dllexport) void PdViewActivated(long long viewId)
+{
+    if (viewId < 0 || viewId != g_mView) PdViewOff(-1);
 }
 
 extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
@@ -3559,10 +3594,10 @@ static void SceneImageLog()
     {
         if (g_ftOn && g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneColor(cx); if (cx) cx->Release(); }   // voce 304, 322
         if (g_bakArm && g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneSegEnd(cx); if (cx) cx->Release(); }   // voce 303
-        if (!g_faroDrawn && !g_fbDrewLast && HoverImage() && g_sceneDrawn) g_hoverSkip++;
+        if (!g_faroDrawn && !g_fbDrewLast && HoverNoFaro()) g_hoverSkip++;
         if (g_sceneDraws >= HoverSceneMax) { g_bigSceneGen = g_viewGen; g_mainSceneRes = g_sceneRes; }
         if (g_faroPend) g_faroPendDrop++;   // voce 315: scena finita poco dopo il faro, passaggio del mouse
-        const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : g_fbDrewLast ? "ripiego_sopra_tutto" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverImage() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
+        const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : g_fbDrewLast ? "ripiego_sopra_tutto" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverNoFaro() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
         if (!g_faroDrawn && g_sceneDraws > 0) { if (g_sceneScOn) g_scenePartNoFaro++; else g_sceneFullNoFaro++; }
         FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s",
            how, g_sceneDraws, g_sceneFirst, g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente", g_sceneScOn, (long)g_sceneSc.left, (long)g_sceneSc.top, (long)g_sceneSc.right, (long)g_sceneSc.bottom, g_drawSeq - g_imgStart, g_ftOn ? g_colPrev : "-",
@@ -3910,12 +3945,19 @@ static void OnRealSwapChain(IDXGISwapChain* s)
 }
 
 static void OnPresentEnd(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* p)
-{   // voce 322: prima il ripiego (mentre g_sceneDraws vale ancora!), poi il diario e l'azzeramento solo se e' la nostra finestra
+{   // voce 322, 323: prima il ripiego (mentre g_sceneDraws vale ancora!), poi il diario e l'azzeramento solo se e' la nostra finestra
     if (FaroMode() && g_shaderOn && g_bakArm && g_realDev && (s == g_fbSwap || g_drawnThisFrame))
     {
         ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneSegEnd(cx); if (cx) cx->Release();
     }
-    if (FallbackAtPresent(s, p))
+    bool ours = FallbackAtPresent(s, p);
+    if (!ours && !g_fbSwap && s)
+    {
+        DXGI_SWAP_CHAIN_DESC sd = {};
+        if (SUCCEEDED(s->GetDesc(&sd)) && (g_fbVp.Width < 1 || (sd.BufferDesc.Width == (UINT)g_fbVp.Width && sd.BufferDesc.Height == (UINT)g_fbVp.Height)))
+            ours = true;
+    }
+    if (ours)
     {
         SceneImageLog();
         g_imgStart = g_drawSeq; g_postDone = false; g_postWant = false; g_faroDrawn = false; g_sceneDrawn = false;

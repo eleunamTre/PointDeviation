@@ -64,7 +64,6 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _otherBuf = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _diagSeq = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 322
         private readonly System.Windows.Forms.CheckBox _faroScissor = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
-        private readonly System.Windows.Forms.CheckBox _skipDupSig = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _uniform = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
 
         private static readonly string[][] Levels =
@@ -318,9 +317,6 @@ namespace PointDeviation
             _otherBuf.Text = L.T("Ignora i segnali di un altro passaggio di Revit");
             p.Controls.Add(_otherBuf);
             p.Controls.Add(Note(L.T("Solo con il disegno con shader. Acceso (consigliato): se Revit disegna il segnale del plugin più volte per immagine con buffer diversi (succede in 3D), si usa solo quello con la camera già trovata, invece di cercarla di nuovo ogni volta (la nuvola spariva per secondi). Spento: come prima.")));
-            _skipDupSig.Text = L.T("Salta il doppio disegno nello stesso fotogramma");
-            p.Controls.Add(_skipDupSig);
-            p.Controls.Add(Note(L.T("Solo con il disegno con shader. Acceso (consigliato): in 3D Revit chiama il segnale del plugin due volte per ogni fotogramma sullo stesso buffer e con la stessa camera; il secondo disegno identico si salta, dimezzando il lavoro della scheda video nei fotogrammi completi. Non sposta né la nuvola né il modello. Spento: disegna a ogni segnale come prima.")));
             _flatPost.Text = L.T("In pianta e sezione: nuvola sotto i riempimenti del modello");
             p.Controls.Add(_flatPost);
             p.Controls.Add(Note(L.T("Solo con il disegno con shader. Acceso (consigliato): in piante, sezioni e prospetti Revit decide cosa sta sopra con l'ordine dei disegni, non con la profondità. Nelle immagini che Revit mostra mentre sposti, zoomi o passi col mouse la nuvola si disegna nello stesso punto dei fotogrammi completi (prima dei riempimenti del modello), invece che sopra tutto. Spento: in quelle immagini la nuvola può coprire il modello.")));
@@ -413,7 +409,6 @@ namespace PointDeviation
             _fastMatrix.Checked = !a.NoFastMatrixRetry;
             _otherBuf.Checked = !a.NoOtherBufferSkip;
             _faroScissor.Checked = !a.NoFaroScissor;
-            _skipDupSig.Checked = !a.NoSkipDupSignal;
             _diagSeq.Checked = a.DiagSequences;
             _probe.Checked = a.NativeProbe;
             _shader.Checked = a.NativeShader;
@@ -467,7 +462,6 @@ namespace PointDeviation
             a.NoFastMatrixRetry = !_fastMatrix.Checked;
             a.NoOtherBufferSkip = !_otherBuf.Checked;
             a.NoFaroScissor = !_faroScissor.Checked;
-            a.NoSkipDupSignal = !_skipDupSig.Checked;
             a.DiagSequences = _diagSeq.Checked;
             a.NativeProbe = _probe.Checked;
             a.NativeShader = _shader.Checked;

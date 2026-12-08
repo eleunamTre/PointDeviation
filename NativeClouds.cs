@@ -279,6 +279,10 @@ namespace PointDeviation
             private readonly TileEntry[] _tiles;
             private readonly CloudInfo _info;
             private readonly CloudPoint[] _outline, _beacon;
+            private readonly XYZ _center;
+            private readonly object _bcnLock = new object();
+            private XYZ _lastBcnPos;
+            private CloudPoint[] _lastBcn;
             private bool _freed;
 
             public PdAccess(string identifier)
@@ -304,11 +308,130 @@ namespace PointDeviation
                 // nessun punto per Revit: i punti li disegna il plugin (niente contorno tratteggiato)
                 _outline = new CloudPoint[0];
                 // voce 246: «faro» per la libreria (vedi BeaconIterator)
-                var c = (_extent.MinimumPoint + _extent.MaximumPoint) / 2.0;
-                _beacon = new CloudPoint[BeaconPts];
-                for (int k = 0; k < BeaconPts; k++)
-                    _beacon[k] = new CloudPoint((float)(c.X + 0.0005 * (k % 3)), (float)(c.Y + 0.0005 * (k / 3 % 3)), (float)(c.Z + 0.0005 * (k / 9)), unchecked((int)0xFF808080));
+                _center = (_extent.MinimumPoint + _extent.MaximumPoint) / 2.0;
+                _beacon = MakeBeacon(_center);
                 Loaded(_folder, +1);
+            }
+
+            private static CloudPoint[] MakeBeacon(XYZ p)
+            {
+                var pts = new CloudPoint[BeaconPts];
+                for (int k = 0; k < BeaconPts; k++)
+                    pts[k] = new CloudPoint((float)(p.X + 0.0005 * (k % 3)), (float)(p.Y + 0.0005 * (k / 3 % 3)), (float)(p.Z + 0.0005 * (k / 9)), unchecked((int)0xFF808080));
+                return pts;
+            }
+
+            private static bool ClusterInside(XYZ p, PointCloudFilter f)
+            {
+                try
+                {
+                    return f.TestPoint(new CloudPoint((float)p.X, (float)p.Y, (float)p.Z, 0))
+                        && f.TestPoint(new CloudPoint((float)(p.X + 0.001), (float)(p.Y + 0.001), (float)(p.Z + 0.0025), 0));
+                }
+                catch { return true; }
+            }
+
+            // voce 323: in piani diversi o con un riquadro di sezione, il centro geometrico della nuvola puo' cadere fuori
+            // dall'intervallo di vista (View Range): Revit scartava tutti i 41 punti del faro. Si cerca un punto dentro un
+            // blocco della nuvola che interseca il filtro di Revit (solo in memoria sull'indice dell'octree).
+            private CloudPoint[] BeaconPtsFor(PointCloudFilter rFilter)
+            {
+                if (rFilter == null || _tiles == null || _tiles.Length == 0 || ClusterInside(_center, rFilter)) return _beacon;
+                lock (_bcnLock)
+                {
+                    if (_lastBcn != null && ClusterInside(_lastBcnPos, rFilter)) return _lastBcn;
+                }
+                double f = FtPerM;
+                var hits = new List<Tuple<double, XYZ, XYZ>>();
+                int visited = 0;
+                if (_info.IsOctree)
+                {
+                    var q = new Queue<int>();
+                    q.Enqueue(0);
+                    while (q.Count > 0 && visited < 512)
+                    {
+                        int i = q.Dequeue();
+                        visited++;
+                        TileEntry t = _tiles[i];
+                        var mn = new XYZ(t.MinX * f, t.MinY * f, t.MinZ * f);
+                        var mx = new XYZ(t.MaxX * f, t.MaxY * f, t.MaxZ * f);
+                        int tc;
+                        try { tc = rFilter.TestCell(mn, mx); }
+                        catch { return _beacon; }
+                        if (tc < 0) continue;
+                        XYZ mid = (mn + mx) * 0.5;
+                        if (ClusterInside(mid, rFilter))
+                        {
+                            CloudPoint[] b = MakeBeacon(mid);
+                            lock (_bcnLock) { _lastBcnPos = mid; _lastBcn = b; }
+                            return b;
+                        }
+                        if (t.ChildCount == 0 || hits.Count < 8)
+                        {
+                            double vol = (mx.X - mn.X) * (mx.Y - mn.Y) * (mx.Z - mn.Z);
+                            hits.Add(Tuple.Create(vol, mn, mx));
+                            if (hits.Count > 8)
+                            {
+                                hits.Sort((a, b2) => a.Item1.CompareTo(b2.Item1));
+                                hits.RemoveAt(hits.Count - 1);
+                            }
+                        }
+                        for (int k = 0; k < t.ChildCount; k++) q.Enqueue(t.FirstChild + k);
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < _tiles.Length && visited < 512; i++)
+                    {
+                        visited++;
+                        TileEntry t = _tiles[i];
+                        var mn = new XYZ(t.MinX * f, t.MinY * f, t.MinZ * f);
+                        var mx = new XYZ(t.MaxX * f, t.MaxY * f, t.MaxZ * f);
+                        int tc;
+                        try { tc = rFilter.TestCell(mn, mx); }
+                        catch { return _beacon; }
+                        if (tc < 0) continue;
+                        XYZ mid = (mn + mx) * 0.5;
+                        if (ClusterInside(mid, rFilter))
+                        {
+                            CloudPoint[] b = MakeBeacon(mid);
+                            lock (_bcnLock) { _lastBcnPos = mid; _lastBcn = b; }
+                            return b;
+                        }
+                        double vol = (mx.X - mn.X) * (mx.Y - mn.Y) * (mx.Z - mn.Z);
+                        hits.Add(Tuple.Create(vol, mn, mx));
+                        if (hits.Count > 8)
+                        {
+                            hits.Sort((a, b2) => a.Item1.CompareTo(b2.Item1));
+                            hits.RemoveAt(hits.Count - 1);
+                        }
+                    }
+                }
+                if (hits.Count > 0)
+                {
+                    hits.Sort((a, b2) => a.Item1.CompareTo(b2.Item1));
+                    double[] zs = { 0.5, 0.35, 0.65, 0.2, 0.8, 0.1, 0.9, 0.05, 0.95 };
+                    double[] xs = { 0.5, 0.25, 0.75, 0.1, 0.9 };
+                    double[] ys = { 0.5, 0.25, 0.75, 0.1, 0.9 };
+                    int cap = Math.Min(6, hits.Count);
+                    for (int h = 0; h < cap; h++)
+                    {
+                        XYZ mn = hits[h].Item2, mx = hits[h].Item3;
+                        foreach (double fz in zs)
+                            foreach (double fx in xs)
+                                foreach (double fy in ys)
+                                {
+                                    var p = new XYZ(mn.X + (mx.X - mn.X) * fx, mn.Y + (mx.Y - mn.Y) * fy, mn.Z + (mx.Z - mn.Z) * fz);
+                                    if (ClusterInside(p, rFilter))
+                                    {
+                                        CloudPoint[] b = MakeBeacon(p);
+                                        lock (_bcnLock) { _lastBcnPos = p; _lastBcn = b; }
+                                        return b;
+                                    }
+                                }
+                    }
+                }
+                return _beacon;
             }
 
             public string GetName() { return _name; }
@@ -330,14 +453,14 @@ namespace PointDeviation
             public IPointSetIterator CreatePointSetIterator(PointCloudFilter rFilter, ElementId viewId)
             {
                 if (AdvancedSettings.Current.NativeDisplay) return new TileIterator(_folder, _info, _tiles, rFilter, 0);
-                if (NativeProbe.ShaderWanted) return Beacon();
+                if (NativeProbe.ShaderWanted) return Beacon(rFilter);
                 return new OutlineIterator(_outline, rFilter);
             }
 
             public IPointSetIterator CreatePointSetIterator(PointCloudFilter rFilter, double density, ElementId viewId)
             {
                 if (AdvancedSettings.Current.NativeDisplay) return new TileIterator(_folder, _info, _tiles, rFilter, density);
-                if (NativeProbe.ShaderWanted) return Beacon();
+                if (NativeProbe.ShaderWanted) return Beacon(rFilter);
                 return new OutlineIterator(_outline, rFilter);
             }
 
@@ -346,11 +469,11 @@ namespace PointDeviation
             // sopra e sotto la nuvola a ogni piccolo movimento, anche senza collegamenti: si torna al comportamento di prima
             // (problemi solo con i collegamenti in movimento). Il codice resta per prove mirate.
             internal static bool BeaconOn { get { return AdvancedSettings.Current.BeaconCamera; } }   // voce 255
-            private IPointSetIterator Beacon()
+            private IPointSetIterator Beacon(PointCloudFilter rFilter)
             {
                 if (!BeaconOn) return new OutlineIterator(_outline, null);
                 if (!_beaconLogged) { _beaconLogged = true; Log.Write("Motore", "faro consegnato a Revit: " + BeaconPts + " punti al centro della nuvola (voce 246)"); }
-                return new OutlineIterator(_beacon, null);   // senza filtro: sempre tutti i punti, stesso conteggio
+                return new OutlineIterator(BeaconPtsFor(rFilter), null);   // senza filtro: sempre tutti i punti, stesso conteggio
             }
 
             public int ReadPoints(PointCloudFilter rFilter, ElementId viewId, IntPtr buffer, int nBufferSize)
@@ -363,7 +486,7 @@ namespace PointDeviation
                         try { return it.ReadPoints(buffer, nBufferSize); } finally { it.Free(); }
                     }
                     bool b = BeaconOn && NativeProbe.ShaderWanted;
-                    return new OutlineIterator(b ? _beacon : _outline, b ? null : rFilter).ReadPoints(buffer, nBufferSize);
+                    return new OutlineIterator(b ? BeaconPtsFor(rFilter) : _outline, b ? null : rFilter).ReadPoints(buffer, nBufferSize);
                 }
                 catch { return 0; }
             }
