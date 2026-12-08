@@ -64,6 +64,7 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _otherBuf = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _diagSeq = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 322
         private readonly System.Windows.Forms.CheckBox _faroScissor = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+        private readonly System.Windows.Forms.CheckBox _flatOtherSkip = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 324
         private readonly System.Windows.Forms.CheckBox _uniform = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
 
         private static readonly string[][] Levels =
@@ -305,6 +306,9 @@ namespace PointDeviation
             _faroScissor.Text = L.T("In pianta e sezione: rispetta le forbici di Revit al faro");
             p.Controls.Add(_faroScissor);
             p.Controls.Add(Note(L.T("Solo con «nuvola nello stesso punto dell'RCP». Acceso (consigliato): nelle immagini in cui Revit ridisegna solo un rettangolo attorno al cursore, la nuvola al posto del faro resta dentro quel rettangolo e non copre i riempimenti già disegnati nel resto della vista. Non sposta né la nuvola né il modello. Spento: come prima.")));
+            _flatOtherSkip.Text = L.T("In pianta e sezione: ignora il faro sulla texture di evidenziazione");   // voce 324
+            p.Controls.Add(_flatOtherSkip);
+            p.Controls.Add(Note(L.T("Solo con «nuvola nello stesso punto dell'RCP». Acceso (consigliato): senza elementi selezionati, passando col mouse sulla nuvola Revit copia la scena già finita (con la nuvola sotto i riempimenti) in una seconda immagine e ridisegna il faro in fondo solo per l'evidenziazione; lì la nuvola non si ridisegna, e non si ridisegna nemmeno prima dell'interfaccia, evitando che passi sopra e sotto i riempimenti a ogni movimento del mouse. Non sposta né la nuvola né il modello. Spento: come la 323.")));
             _freshM.Text = L.T("Matrice appena trovata: controllala subito");
             p.Controls.Add(_freshM);
             p.Controls.Add(Note(L.T("Acceso (consigliato): una posizione della matrice di Revit trovata con la ricerca (non una già buona) si controlla a ognuno dei primi 10 disegni invece che ogni 30; se fallisce subito non si riprova in quella vista. Evita qualche secondo di nuvola piatta o storta all'apertura di una vista. La posizione buona si salva anche per la sessione successiva (matrice.txt nella cartella del registro; si usa se «Cambio di vista: tieni la matrice che ha già funzionato» è acceso). Non sposta né la nuvola né il modello.")));
@@ -409,6 +413,7 @@ namespace PointDeviation
             _fastMatrix.Checked = !a.NoFastMatrixRetry;
             _otherBuf.Checked = !a.NoOtherBufferSkip;
             _faroScissor.Checked = !a.NoFaroScissor;
+            _flatOtherSkip.Checked = !a.NoFlatOtherTargetSkip;
             _diagSeq.Checked = a.DiagSequences;
             _probe.Checked = a.NativeProbe;
             _shader.Checked = a.NativeShader;
@@ -462,6 +467,7 @@ namespace PointDeviation
             a.NoFastMatrixRetry = !_fastMatrix.Checked;
             a.NoOtherBufferSkip = !_otherBuf.Checked;
             a.NoFaroScissor = !_faroScissor.Checked;
+            a.NoFlatOtherTargetSkip = !_flatOtherSkip.Checked;
             a.DiagSequences = _diagSeq.Checked;
             a.NativeProbe = _probe.Checked;
             a.NativeShader = _shader.Checked;

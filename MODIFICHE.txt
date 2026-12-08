@@ -2261,3 +2261,20 @@ Ottava tornata (28/10/2026): octree
        le normali orbite col mouse.
      Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
 
+324) Ramo beta — tornata 3: pianta e sezione, nuvola che passa sopra e sotto i riempimenti al passaggio del mouse senza
+     elementi selezionati (diario PointDeviation-frames della 322, sessioni 47-48).
+     - Con un elemento selezionato Revit non fa le immagini del passaggio del mouse (scena tenuta) e la vista resta
+       ferma. Senza selezione, muovendo il mouse Revit copia la scena principale (che ha gia' la nuvola sotto i
+       riempimenti) in un'altra texture della stessa misura («altra») e ci disegna l'evidenziazione: passando sopra la
+       nuvola il faro arriva in fondo a quella texture (0 disegni dopo, 577 immagini su 577) e la nuvola veniva
+       ridisegnata li' sopra tutti i riempimenti (colore al centro da 188 a 115). Nelle 1.232 immagini complete della
+       scena principale dopo il faro seguono sempre almeno 3 disegni di Revit.
+     - Ora la scena principale e la sua misura le decide solo il segnale (ShaderDraw); il faro su un'altra destinazione
+       della stessa misura si nasconde senza disegnare la nuvola (diario: nuvola=altra_destinazione_faro_saltato;
+       registro: «faro su altra destinazione saltato»). Le immagini con 60 o piu' disegni nell'altra texture non
+       diventano piu' la scena principale (83 casi su 83 di ripiego sopra tutto subito dopo).
+     - In pianta e sezione col faro il disegno della nuvola prima dell'interfaccia non si arma piu' (all'ingresso nella
+       vista dava immagini con la nuvola sopra tutto).
+     - Opzione in Avanzate: «In pianta e sezione: ignora il faro sulla texture di evidenziazione» (acceso; spento = 323).
+     Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
+
