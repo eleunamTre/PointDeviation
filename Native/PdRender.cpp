@@ -289,7 +289,16 @@ static void GoodSwap(bool flat);
 extern "C" __declspec(dllexport) void PdSetFlatFaroDraw(int on) { g_noFaroDraw = on == 0; }
 static bool FaroMode() { return g_flatView && !g_noFaroDraw; }
 static bool HoverImage() { return !g_noHoverFix && g_bigSceneGen == g_viewGen && g_sceneDrawn && g_sceneDraws > 0 && g_sceneDraws < HoverSceneMax; }   // voce 303
-static bool FaroCovers() { return FaroMode() && (g_faroDrawn || (!g_noFaroKeep && g_sceneRes && !g_sceneDrawn) || HoverImage()); }
+// voce 323 (diario del 7/12 20:35-20:41, change 320, campo «destinazione» della 318): le immagini del passaggio del
+// mouse (circa 31 disegni, faro in fondo) Revit le disegna in un'immagine diversa dalla scena dei ridisegni interi
+// («altra»: 178 col faro, 541 senza) e poi la mette sopra la scena. Disegnare la nuvola li' (318) la metteva sopra ai
+// riempimenti; nelle immagini senza faro no: da qui l'alternanza (grigio al centro 97 con la nuvola, 138 senza, nella
+// stessa sequenza). Ora in un'immagine che non e' la scena principale la nuvola non si disegna al faro ne' come ripiego:
+// c'e' gia' nella scena principale, sotto i riempimenti. Opzione: PdSetOtherTargetSkip.
+static bool g_noOtherTarget = false; static long g_otherTargetSkip = 0;
+extern "C" __declspec(dllexport) void PdSetOtherTargetSkip(int on) { g_noOtherTarget = on == 0; }
+static bool OtherTarget() { return !g_noOtherTarget && g_mainSceneRes && g_sceneRes && g_sceneRes != g_mainSceneRes && g_bigSceneGen == g_viewGen; }
+static bool FaroCovers() { return FaroMode() && (g_faroDrawn || (!g_noFaroKeep && g_sceneRes && !g_sceneDrawn) || HoverImage() || OtherTarget()); }
 extern "C" __declspec(dllexport) void PdSetFlatView(int flat, int useBeacon) { if ((flat != 0) != g_flatView) GoodSwap(flat != 0); g_flatView = flat != 0; g_flatBeacon = useBeacon != 0; }
 extern "C" __declspec(dllexport) void PdSetView(long long viewId)
 {
@@ -2291,13 +2300,15 @@ static void DrawFaro(ID3D11DeviceContext* c)
             g_faroPend = true; memcpy(g_faroPendCam, cam, sizeof(cam));
             if (rd && !g_noFaroDss) { g_faroPendDss = rd; rd->AddRef(); g_faroPendRef = rref; }
         }
-        bool ok = hoverSkip ? false : DrawAtPresent(g_fbSwap, cam, ds, nullptr);
+        bool other = OtherTarget();   // voce 323
+        if (other) { g_otherTargetSkip++; if (g_faroPend) FaroPendClear(); }
+        bool ok = (hoverSkip || other) ? false : DrawAtPresent(g_fbSwap, cam, ds, nullptr);
         g_faroDss = nullptr;
         if (rd) rd->Release();
         g_uiRtv = nullptr;
         st.Restore(c);
-        if (ok) { g_faroDrawn = true; g_faroDraws++; } else if (!hoverSkip) g_faroFail++;
-        if (g_trRec) TrPut(ok ? " NUVOLA-AL-FARO" : hoverSkip ? " NUVOLA-AL-FARO-SALTATA" : " NUVOLA-AL-FARO-NON-RIUSCITA");
+        if (ok) { g_faroDrawn = true; g_faroDraws++; } else if (!hoverSkip && !other) g_faroFail++;
+        if (g_trRec) TrPut(ok ? " NUVOLA-AL-FARO" : other ? " NUVOLA-AL-FARO-ALTRA-IMMAGINE" : hoverSkip ? " NUVOLA-AL-FARO-SALTATA" : " NUVOLA-AL-FARO-NON-RIUSCITA");
     }
     if (rt) rt->Release(); if (ds) ds->Release();
 }
@@ -3194,6 +3205,10 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         _snprintf_s(msg + L, cap - L, _TRUNCATE, "; matrice nuova controllata a ogni segnale (voce 321): %s, posizioni scartate %ld",
             g_noFreshCheck ? "spento" : "acceso", g_freshFail);
         g_freshFail = 0;
+        L = strlen(msg);
+        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; pianta/sezione, immagini fuori dalla scena principale (voce 323): %s, faro saltato %ld",
+            g_noOtherTarget ? "spento" : "acceso", g_otherTargetSkip);
+        g_otherTargetSkip = 0;
         g_bcnFull = g_bcnInt = 0; g_bcnHidden = 0; g_bcnAgree = g_bcnCompared = g_bcnUsed = 0; g_bcnDepthCopies = g_bcnDepthMissing = g_bcnStill = 0; g_bcnZFound = g_bcnZEst = g_bcnZNone = g_bcnZRej = 0; g_bcnZFlat = 0;
     }
     if (g_trDone && g_trBuf[0])
@@ -3409,9 +3424,9 @@ static void SceneImageLog()
         if (g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneColor(cx); if (cx) cx->Release(); }   // voce 304
         if (g_bakArm && g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneSegEnd(cx); if (cx) cx->Release(); }   // voce 303
         if (!g_faroDrawn && HoverImage() && g_sceneDrawn) g_hoverSkip++;
-        if (g_sceneDraws >= HoverSceneMax) { g_bigSceneGen = g_viewGen; g_mainSceneRes = g_sceneRes; }
+        if (g_sceneDraws >= HoverSceneMax) { g_bigSceneGen = g_viewGen; if (g_sceneFaroAt >= 0 || !g_mainSceneRes) g_mainSceneRes = g_sceneRes; }   // voce 323: la scena principale e' quella dei ridisegni interi col faro
         if (g_faroPend) g_faroPendDrop++;   // voce 315: scena finita poco dopo il faro, passaggio del mouse
-        const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverImage() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
+        const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : (g_sceneFaroAt >= 0 && OtherTarget()) ? "altra_immagine_faro_saltato" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverImage() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
         if (!g_faroDrawn && g_sceneDraws > 0) { if (g_sceneScOn) g_scenePartNoFaro++; else g_sceneFullNoFaro++; }
         FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s",
            how, g_sceneDraws, g_sceneFirst, g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente", g_sceneScOn, (long)g_sceneSc.left, (long)g_sceneSc.top, (long)g_sceneSc.right, (long)g_sceneSc.bottom, g_drawSeq - g_imgStart, g_colPrev,

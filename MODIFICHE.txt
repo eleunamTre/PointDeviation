@@ -2185,3 +2185,17 @@ Ottava tornata (28/10/2026): octree
      controllala subito» (accesa; PdSetFreshMatrixCheck); il salvataggio tra le sessioni si usa se e' accesa «Cambio di
      vista: tieni la matrice che ha gia' funzionato» (316). Non sposta nuvola ne' modello. Vanno ricompilati plugin e
      PdRender.dll.
+
+323) Pianta e sezione: nuvola che passa sopra e sotto al passaggio del mouse (registro e diario del 7/12 20:35-20:41,
+     change 320; numero 322 gia' usato sul ramo beta). Il campo «destinazione» della 318 ha dato la risposta: le
+     immagini del passaggio del mouse (circa 31 disegni di Revit, faro in fondo) Revit le disegna in un'immagine diversa
+     dalla scena dei ridisegni interi («altra»: 178 immagini col faro e 541 senza; i ridisegni interi col faro tutti
+     «principale») e poi la mette sopra la scena. Con la 318 la nuvola si disegnava anche li', quindi sopra ai
+     riempimenti, mentre nelle immagini del passaggio del mouse senza faro no: nella stessa sequenza il grigio al centro
+     alterna 97 (con la nuvola) e 138 (senza). La spiegazione della 318 (Revit ridisegna la zona da capo nella scena) era
+     sbagliata. Ora nelle immagini che non sono la scena principale la nuvola non si disegna ne' al faro ne' come ripiego
+     al Present: c'e' gia' nella scena principale, sotto i riempimenti. La scena principale e' quella dell'ultimo
+     ridisegno con almeno 60 disegni e il faro. Diario: «altra_immagine_faro_saltato»; rapporto DirectX: «immagini fuori
+     dalla scena principale: acceso, faro saltato N». Opzione in Avanzate «Pianta e sezione: niente nuvola nelle
+     immagini del passaggio del mouse» (accesa; PdSetOtherTargetSkip). Non sposta nuvola ne' modello. Vanno ricompilati
+     plugin e PdRender.dll.

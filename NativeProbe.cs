@@ -96,6 +96,9 @@ namespace PointDeviation
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetGoodMatrix([In] int[] v);
         private static void PdSetGoodMatrix(int[] v) { PdLib.Get<D_PdSetGoodMatrix>("PdSetGoodMatrix")(v); }
         private static bool _v321Missing;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetOtherTargetSkip(int on);
+        private static void PdSetOtherTargetSkip(int on) { PdLib.Get<D_PdSetOtherTargetSkip>("PdSetOtherTargetSkip")(on); }
+        private static bool _v323Missing;
         private static string _goodSaved;
         private static int _goodTick;
         private static string GoodFile { get { return Path.Combine(Log.Folder, "matrice.txt"); } }
@@ -395,7 +398,7 @@ namespace PointDeviation
                 }
                 _state = 0;
                 _ptAlphaMissing = _meshMissing = _meshTolMissing = _flatFixMissing = _flatFaroDepthMissing = _flatFaroKeepMissing = false;
-                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = false;
+                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v323Missing = false;
                 _flatFaroMissing = _flatPostMissing = _flatSimpleMissing = _flatMissing = false;
                 _meshSent = null; _meshAny = false; _shaderWasOn = false;
                 HybridServer.ResetNativeKeys();
@@ -504,6 +507,9 @@ namespace PointDeviation
                 if (!_v321Missing)
                     try { PdSetFreshMatrixCheck(AdvancedSettings.Current.NoFreshMatrixCheck ? 0 : 1); }
                     catch (EntryPointNotFoundException) { _v321Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFreshMatrixCheck: ricompilare la libreria nativa (voce 321)"); }
+                if (!_v323Missing)
+                    try { PdSetOtherTargetSkip(AdvancedSettings.Current.NoOtherTargetSkip ? 0 : 1); }
+                    catch (EntryPointNotFoundException) { _v323Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetOtherTargetSkip: ricompilare la libreria nativa (voce 323)"); }
                 GoodMatrixSave();
                 SendCamera(cam);
                 DrawMarker();

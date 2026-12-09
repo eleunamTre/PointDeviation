@@ -47,6 +47,7 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _meshFine = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 314
         private readonly System.Windows.Forms.CheckBox _meshSmall = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _reproj = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+        private readonly System.Windows.Forms.CheckBox _otherT = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 323
         private readonly System.Windows.Forms.CheckBox _freshM = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 321
         private readonly System.Windows.Forms.CheckBox _anaShow = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 320
         private readonly System.Windows.Forms.CheckBox _camJump = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 319
@@ -297,6 +298,9 @@ namespace PointDeviation
             _skipOpaque.Text = L.T("Passaggio del mouse: salta la nuvola al faro (304, 315)");
             p.Controls.Add(_skipOpaque);
             p.Controls.Add(Note(L.T("Spento (consigliato): la nuvola si disegna sempre al posto del faro, anche nelle immagini del passaggio del mouse e anche trasparente, sotto i riempimenti che Revit disegna dopo: il faro arriva solo quando Revit ridisegna davvero la nuvola in quella immagine. Acceso: nel passaggio del mouse si salta come nelle voci 304 e 315. Non sposta né la nuvola né il modello.")));
+            _otherT.Text = L.T("Pianta e sezione: niente nuvola nelle immagini del passaggio del mouse");
+            p.Controls.Add(_otherT);
+            p.Controls.Add(Note(L.T("Acceso (consigliato): nel passaggio del mouse Revit disegna in un'immagine a parte, che poi mette sopra la scena; lì la nuvola non si disegna (c'è già nella scena, sotto i riempimenti). Evita che la nuvola passi sopra e sotto al passaggio del mouse in pianta e sezione. Non sposta né la nuvola né il modello. Spento: come la 318.")));
             _freshM.Text = L.T("Matrice appena trovata: controllala subito");
             p.Controls.Add(_freshM);
             p.Controls.Add(Note(L.T("Acceso (consigliato): una posizione della matrice di Revit trovata con la ricerca (non una già buona) si controlla a ognuno dei primi 10 disegni invece che ogni 30; se fallisce subito non si riprova in quella vista. Evita qualche secondo di nuvola piatta o storta all'apertura di una vista. La posizione buona si salva anche per la sessione successiva (matrice.txt nella cartella del registro; si usa se «Cambio di vista: tieni la matrice che ha già funzionato» è acceso). Non sposta né la nuvola né il modello.")));
@@ -395,6 +399,7 @@ namespace PointDeviation
             _faroLate.Checked = !a.NoFaroLate;
             _knownM.Checked = !a.NoKnownMatrixLenient;
             _freshM.Checked = !a.NoFreshMatrixCheck;
+            _otherT.Checked = !a.NoOtherTargetSkip;
             _skipOpaque.Checked = a.HoverSkipOpaque;
             _camJump.Checked = !a.NoCamJumpLog;
             _anaShow.Checked = !a.NoShowCloudWithAnalysis;
@@ -446,6 +451,7 @@ namespace PointDeviation
             a.NoFaroLate = !_faroLate.Checked;
             a.NoKnownMatrixLenient = !_knownM.Checked;
             a.NoFreshMatrixCheck = !_freshM.Checked;
+            a.NoOtherTargetSkip = !_otherT.Checked;
             a.HoverSkipOpaque = _skipOpaque.Checked;
             a.NoCamJumpLog = !_camJump.Checked;
             a.NoShowCloudWithAnalysis = !_anaShow.Checked;
