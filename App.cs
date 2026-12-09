@@ -119,7 +119,12 @@ namespace PointDeviation
                 UIApplication uiapp = sender as UIApplication ?? new UIApplication(e.Document.Application);
                 DeviationController.OnViewActivated(uiapp, e.Document);
                 UpdateCloudToggle(e.Document);
-                NativeProbe.ViewOff(-1);   // voce 295: cambio di vista, scheda o file: la libreria dimentica la nuvola di prima
+                View av = e.CurrentActiveView ?? (e.Document != null ? e.Document.ActiveView : null);
+                DocumentData dd = DeviationController.ActiveData;
+                bool hasVis = av != null && !(av is ViewSheet) && !(av is ViewSchedule)
+                    && dd != null && dd.HasCloud && dd.Style != null && dd.Style.Visible
+                    && dd.Layers.Exists(l => l.VisibleIn(av));
+                NativeProbe.ViewActivated(hasVis ? av.Id.Value : -1);   // voce 323: cambio di vista senza svuotare la vista nuova gia' disegnata
             }
             catch { }
         }

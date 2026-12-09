@@ -17,9 +17,9 @@ namespace PointDeviation
     /// </summary>
     internal static class CamWatch
     {
-        private sealed class Sample { public long View; public XYZ C; public double W; public XYZ Dir; public int At; }
+        private sealed class Sample { public long View; public XYZ C; public double W; public XYZ Dir; public XYZ Eye; public bool Persp; public int At; }
         private static Sample _last;
-        private static int _lastLog;
+        private static int _lastLog, _lastPoll;
         private static readonly LinkedList<KeyValuePair<int, string>> _acts = new LinkedList<KeyValuePair<int, string>>();
         private static int _selAt; private static int _selN = -1;
         private static readonly object _lock = new object();
@@ -42,6 +42,9 @@ namespace PointDeviation
         public static void Tick(UIApplication app)
         {
             if (AdvancedSettings.Current.NoCamJumpLog) return;
+            int now = Environment.TickCount;
+            if (now - _lastPoll < 40) return;
+            _lastPoll = now;
             try
             {
                 UIDocument ud = app != null ? app.ActiveUIDocument : null;
@@ -51,9 +54,9 @@ namespace PointDeviation
                 foreach (UIView u in ud.GetOpenUIViews()) if (u.ViewId == v.Id) { uiv = u; break; }
                 if (uiv == null) return;
                 IList<XYZ> c = uiv.GetZoomCorners();
-                var s = new Sample { View = v.Id.Value, C = (c[0] + c[1]) / 2, W = c[0].DistanceTo(c[1]), At = Environment.TickCount };
+                var s = new Sample { View = v.Id.Value, C = (c[0] + c[1]) / 2, W = c[0].DistanceTo(c[1]), At = now };
                 var v3 = v as View3D;
-                if (v3 != null) { try { s.Dir = v3.GetOrientation().ForwardDirection; } catch { } }
+                if (v3 != null) { try { ViewOrientation3D o = v3.GetOrientation(); s.Dir = o.ForwardDirection; s.Eye = o.EyePosition; s.Persp = v3.IsPerspective; } catch { } }
                 Sample p = _last;
                 _last = s;
                 if (p == null || p.View != s.View || p.W <= 1e-6) return;
@@ -63,7 +66,26 @@ namespace PointDeviation
                 double ratio = s.W / p.W;
                 double ang = 0;
                 if (p.Dir != null && s.Dir != null) ang = Math.Acos(Math.Max(-1.0, Math.Min(1.0, p.Dir.DotProduct(s.Dir)))) * 180 / Math.PI;
-                bool jump = move > 1.5 || ratio > 3 || ratio < 1.0 / 3 || ang > 60;
+                // voce 322: in prospettiva GetZoomCorners giace sul piano del pivot d'orbita, che Revit sposta da solo quando
+                // cambia l'elemento sotto il mouse o selezionato senza che occhio e direzione si siano mossi
+                if (s.Persp && p.Persp && s.Eye != null && p.Eye != null && p.Eye.DistanceTo(s.Eye) < 0.05 * p.W && ang < 2.0) return;
+                // voce 323: in 3D orbita attorno a un modello distante sposta GetZoomCorners lungo un arco ampio anche con
+                // una rotazione normale di mouse: si misura la distanza minima tra i due raggi di vista (pivot d'orbita).
+                double effMove = move;
+                if (p.Dir != null && s.Dir != null && ang >= 2.0)
+                {
+                    XYZ d1 = p.Dir.Normalize(), d2 = s.Dir.Normalize(), w0 = p.C - s.C;
+                    double b = d1.DotProduct(d2), denom = 1.0 - b * b;
+                    if (denom > 1e-4)
+                    {
+                        double maxD = Math.Max(2000.0, 30.0 * p.W);
+                        double t1 = Math.Max(-maxD, Math.Min(maxD, (b * d2.DotProduct(w0) - d1.DotProduct(w0)) / denom));
+                        double t2 = Math.Max(-maxD, Math.Min(maxD, (d2.DotProduct(w0) - b * d1.DotProduct(w0)) / denom));
+                        effMove = (p.C + d1 * t1).DistanceTo(s.C + d2 * t2) / p.W;
+                    }
+                }
+                bool rotJump = ang > 60 && (dt < 200 || ang > 35.0 + 0.12 * dt);
+                bool jump = effMove > 1.5 || ratio > 3 || ratio < 1.0 / 3 || rotJump;
                 if (!jump || s.At - _lastLog < 1000) return;
                 _lastLog = s.At;
                 string acts;

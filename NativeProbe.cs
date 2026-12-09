@@ -96,9 +96,28 @@ namespace PointDeviation
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetGoodMatrix([In] int[] v);
         private static void PdSetGoodMatrix(int[] v) { PdLib.Get<D_PdSetGoodMatrix>("PdSetGoodMatrix")(v); }
         private static bool _v321Missing;
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetOtherTargetSkip(int on);
-        private static void PdSetOtherTargetSkip(int on) { PdLib.Get<D_PdSetOtherTargetSkip>("PdSetOtherTargetSkip")(on); }
+        // voce 322: asse verticale della camera, forbici al faro, salto del doppio segnale, sequenze diagnostiche
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetCameraUp(float[] u, float halfH, float offU, float offV);
+        private static void PdSetCameraUp(float[] u, float halfH, float offU, float offV) { PdLib.Get<D_PdSetCameraUp>("PdSetCameraUp")(u, halfH, offU, offV); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetFaroScissor(int on);
+        private static void PdSetFaroScissor(int on) { PdLib.Get<D_PdSetFaroScissor>("PdSetFaroScissor")(on); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetSkipDupSignal(int on);
+        private static void PdSetSkipDupSignal(int on) { PdLib.Get<D_PdSetSkipDupSignal>("PdSetSkipDupSignal")(on); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetDiagSeq(int on);
+        private static void PdSetDiagSeq(int on) { PdLib.Get<D_PdSetDiagSeq>("PdSetDiagSeq")(on); }
+        private static bool _v322Missing;
+        // voce 323: attivazione vista senza svuotare la vista nuova gia' disegnata
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdViewActivated(long viewId);
+        private static void PdViewActivated(long viewId) { PdLib.Get<D_PdViewActivated>("PdViewActivated")(viewId); }
         private static bool _v323Missing;
+        // voce 324: in pianta e sezione ignora il faro sulla seconda texture di evidenziazione («altra»)
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetFlatSkipOtherTarget(int on);
+        private static void PdSetFlatSkipOtherTarget(int on) { PdLib.Get<D_PdSetFlatSkipOtherTarget>("PdSetFlatSkipOtherTarget")(on); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetFaroOnlyMain(int on);
+        private static void PdSetFaroOnlyMain(int on) { PdLib.Get<D_PdSetFaroOnlyMain>("PdSetFaroOnlyMain")(on); }
+        private static bool _v324Missing;
+        private static bool _v326Missing;
+        private static bool _markerPending;
         private static string _goodSaved;
         private static int _goodTick;
         private static string GoodFile { get { return Path.Combine(Log.Folder, "matrice.txt"); } }
@@ -282,6 +301,18 @@ namespace PointDeviation
         public static void Free(int layer, int node) { try { PdShaderFree(layer, node); } catch { } }
         /// <summary>Voce 223: il plugin non disegna piu' in questa vista; se e' quella della libreria, elenco vuoto.</summary>
         public static void ViewOff(long viewId) { if (_state > 0) try { PdViewOff(viewId); } catch { } }
+        /// <summary>Voce 323: attivazione della vista: dimentica quella precedente solo se non stiamo gia' disegnando la nuova.</summary>
+        public static void ViewActivated(long viewId)
+        {
+            if (_state <= 0) return;
+            if (!_v323Missing)
+            {
+                try { PdViewActivated(viewId); return; }
+                catch (EntryPointNotFoundException) { _v323Missing = true; Log.Write("DirectX", "PdRender.dll senza PdViewActivated: ricompilare la libreria nativa (voce 323)"); }
+                catch { return; }
+            }
+            if (viewId < 0) ViewOff(-1);
+        }
         public static void Add(int layer, int node, int count, float spacing, float grow = 1f) { try { PdShaderAdd(layer, node, count, spacing, grow); } catch { } }
         /// <summary>Fine del fotogramma: l'elenco dei blocchi passa al disegno. Raggio massimo come «Dimensione punti» (100% ≈ 5 px).</summary>
         public static void EndFrame(Style st, bool on)
@@ -312,6 +343,7 @@ namespace PointDeviation
                     try { PdSetFlatBeaconFix(AdvancedSettings.Current.NoFlatBeaconFix ? 0 : 1); }
                     catch (EntryPointNotFoundException) { _flatFixMissing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFlatBeaconFix: ricompilare la libreria nativa (voce 282)"); }
                 PdShaderEndFrame(on ? 1 : 0, maxPx, 0.5f, ShaderWanted ? 1 : 0);
+                if (_markerPending) { _markerPending = false; DrawMarker(); }   // voce 322: segnale dopo che elenco, ritaglio e alfa sono pronti
             }
             catch (Exception ex) { Log.Error("DirectX", ex); }
         }
@@ -326,9 +358,15 @@ namespace PointDeviation
         private static void SendCamera(ViewCam cam)
         {
             if (cam == null || !cam.Valid) return;
-            XYZ R = cam.Right, D = cam.Dir, E = cam.Pos;
-            PdSetFocus(F3(E + D * cam.Target));
+            XYZ R = cam.Right, D = cam.Dir, E = cam.Pos, U = cam.Up ?? R.CrossProduct(D);
+            XYZ focus = E + D * cam.Target + (cam.Perspective ? R * cam.OffU + U * cam.OffV : XYZ.Zero);
+            PdSetFocus(F3(focus));
             PdSetCameraInfo(F3(E), F3(D), F3(R), (float)cam.Target, (float)cam.HalfW, cam.Perspective ? 1 : 0);
+            if (!_v322Missing)
+            {
+                try { PdSetCameraUp(F3(U), (float)cam.HalfH, (float)cam.OffU, (float)cam.OffV); }
+                catch (EntryPointNotFoundException) { _v322Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetCameraUp: ricompilare la libreria nativa (voce 322)"); }
+            }
         }
 
         private static int _state;          // 0 = da provare, 1 = attiva, -1 = non disponibile
@@ -398,9 +436,9 @@ namespace PointDeviation
                 }
                 _state = 0;
                 _ptAlphaMissing = _meshMissing = _meshTolMissing = _flatFixMissing = _flatFaroDepthMissing = _flatFaroKeepMissing = false;
-                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v323Missing = false;
+                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v322Missing = _v323Missing = _v324Missing = _v326Missing = false;
                 _flatFaroMissing = _flatPostMissing = _flatSimpleMissing = _flatMissing = false;
-                _meshSent = null; _meshAny = false; _shaderWasOn = false;
+                _meshSent = null; _meshAny = false; _shaderWasOn = false; _markerPending = false;
                 HybridServer.ResetNativeKeys();
                 if (Ready())
                 {
@@ -442,7 +480,7 @@ namespace PointDeviation
         /// <summary>Durante il nostro disegno: segnale e (ogni 5 s) cattura delle chiamate fatte dentro il nostro disegno.</summary>
         public static void Begin(ViewCam cam, long viewId, bool flat = false)
         {
-            _capturing = false;
+            _capturing = false; _markerPending = false;
             // voce 218: opzione spenta a Revit aperto. Va fatto prima dell'uscita qui sotto: con «Prova DirectX» spenta
             // Begin usciva subito, la libreria continuava a disegnare l'elenco vecchio con i blocchi gia' liberati dal
             // disegno di sempre e Revit si chiudeva.
@@ -507,12 +545,24 @@ namespace PointDeviation
                 if (!_v321Missing)
                     try { PdSetFreshMatrixCheck(AdvancedSettings.Current.NoFreshMatrixCheck ? 0 : 1); }
                     catch (EntryPointNotFoundException) { _v321Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFreshMatrixCheck: ricompilare la libreria nativa (voce 321)"); }
-                if (!_v323Missing)
-                    try { PdSetOtherTargetSkip(AdvancedSettings.Current.NoOtherTargetSkip ? 0 : 1); }
-                    catch (EntryPointNotFoundException) { _v323Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetOtherTargetSkip: ricompilare la libreria nativa (voce 323)"); }
+                if (!_v322Missing)
+                    try
+                    {
+                        PdSetFaroScissor(AdvancedSettings.Current.NoFaroScissor ? 0 : 1);
+                        PdSetSkipDupSignal(0);
+                        PdSetDiagSeq(AdvancedSettings.Current.DiagSequences ? 1 : 0);
+                    }
+                    catch (EntryPointNotFoundException) { _v322Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFaroScissor: ricompilare la libreria nativa (voce 322)"); }
+                if (!_v324Missing)
+                    try { PdSetFlatSkipOtherTarget(AdvancedSettings.Current.NoFlatOtherTargetSkip ? 0 : 1); }
+                    catch (EntryPointNotFoundException) { _v324Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFlatSkipOtherTarget: ricompilare la libreria nativa (voce 324)"); }
+                if (!_v326Missing)
+                    try { PdSetFaroOnlyMain(AdvancedSettings.Current.NoFaroOnlyMain ? 0 : 1); }
+                    catch (EntryPointNotFoundException) { _v326Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFaroOnlyMain: ricompilare la libreria nativa (voce 326)"); }
                 GoodMatrixSave();
                 SendCamera(cam);
-                DrawMarker();
+                if (ShaderWanted) _markerPending = true;
+                else DrawMarker();
                 _frames++;
             }
             catch (Exception ex) { Log.Error("DirectX", ex); _state = -1; }
@@ -558,6 +608,7 @@ namespace PointDeviation
 
         public static void End()
         {
+            _markerPending = false;
             if (!_capturing) return;
             _capturing = false;
             _lastLog = Environment.TickCount;

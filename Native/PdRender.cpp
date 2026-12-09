@@ -159,6 +159,7 @@ static void Clip4(const float* M, int t, const float* q, float* out)
 // camera del fotogramma dal plugin (voce 190): occhio/centro E, direzione di vista D, destra R, distanza del bersaglio T,
 // mezza larghezza HalfW, prospettiva sì/no. Serve solo a riconoscere la matrice di Revit, non a disegnare.
 static float g_camE[3], g_camD[3], g_camR[3], g_camT = 0, g_camHW = 0;
+static float g_camUp[3], g_camHH = 0, g_camOffU = 0, g_camOffV = 0;   // voce 322: asse verticale e riquadro decentrato
 static int g_camPersp = 0;
 static long long g_mView = -1;
 // voce 214: generazione della vista (cambia con la vista o con la forma del buffer di Revit). La camera di riferimento
@@ -208,7 +209,41 @@ extern "C" __declspec(dllexport) void PdSetFlatFaroDepth(int on) { g_noFaroDss =
 // voce 299: in pianta e sezione, nelle immagini in cui Revit non ridisegna la scena (passaggio del mouse) l'immagine
 // della scena tenuta da Revit contiene gia' la nuvola disegnata al faro: ridisegnarla sopra l'interfaccia la metteva
 // sopra i riempimenti del modello un'immagine si' e una no. Si ridisegna solo se Revit ha ridisegnato la scena senza faro.
-static void* g_sceneRes = nullptr; static bool g_sceneBound = false, g_sceneDrawn = false, g_noFaroKeep = false; static long g_faroKept = 0;
+static void* g_sceneRes = nullptr; static bool g_sceneBound = false, g_sceneDrawn = false, g_drawnThisFrame = false, g_fbDrewLast = false, g_noFaroKeep = false; static long g_faroKept = 0;
+static void* g_mainSceneRes = nullptr; static long g_mainSceneGen = -1; static UINT g_mainSceneW = 0, g_mainSceneH = 0;
+static bool g_noOtherTargetSkip = false; static long g_otherTargetSkip = 0;
+static bool g_otherBound = false, g_faroOtherSkipNow = false;
+static void* g_otherSceneRes = nullptr;
+// voce 326 (diario e video della 325, 9/12 20:10:40, sezione senza selezione): le immagini col sopra e sotto sono quelle
+// in cui Revit non disegna nulla nella scena principale (0 disegni) ma ridisegna circa 1.400 disegni altrove e il faro
+// arriva in una destinazione che non e' la scena principale e non ha la sua misura (la 324 guardava solo la stessa
+// misura): la nuvola si disegnava li', sopra tutto (centro della finestra dopo: 95 contro 133 delle immagini con la
+// scena tenuta). Ora, se la scena principale della vista e' nota, il faro in qualsiasi altra destinazione si nasconde
+// senza disegnare la nuvola: resta quella gia' dentro la scena principale, sotto i riempimenti. Opzione: PdSetFaroOnlyMain.
+static bool g_noFaroOnlyMain = false, g_faroNotMainNow = false; static long g_faroNotMainSkip = 0; static int g_faroNotMainLogs = 0; static long g_faroNotMainLogGen = -1;
+extern "C" __declspec(dllexport) void PdSetFaroOnlyMain(int on) { g_noFaroOnlyMain = on == 0; }
+static long g_otherDraws = 0, g_otherFaroAt = -1; static long long g_otherFirst = -1;
+static int g_otherScOn = 0; static D3D11_RECT g_otherSc = {};
+extern "C" __declspec(dllexport) void PdSetFlatSkipOtherTarget(int on) { g_noOtherTargetSkip = on == 0; }
+static bool IsWindowImage(ID3D11Resource* r);
+static bool IsFlatOtherTargetRes(ID3D11Resource* sr)
+{
+    if (!sr || !g_mainSceneRes || g_mainSceneGen != g_viewGen || (void*)sr == g_mainSceneRes || IsWindowImage(sr)) return false;
+    D3D11_RESOURCE_DIMENSION dim; sr->GetType(&dim);
+    if (dim != D3D11_RESOURCE_DIMENSION_TEXTURE2D) return false;
+    D3D11_TEXTURE2D_DESC sd = {}; ((ID3D11Texture2D*)sr)->GetDesc(&sd);
+    return sd.Width == g_mainSceneW && sd.Height == g_mainSceneH;
+}
+static void NoteFlatScene(ID3D11RenderTargetView* rt)
+{
+    if (!rt) return;
+    ID3D11Resource* sr = nullptr; rt->GetResource(&sr);
+    if (sr && !IsWindowImage(sr) && !(!g_noOtherTargetSkip && IsFlatOtherTargetRes(sr)))
+    {
+        g_sceneRes = sr; g_sceneBound = true; g_sceneDrawn = true;
+    }
+    if (sr) sr->Release();
+}
 // voce 300 (diagnostica): per ogni immagine in pianta/sezione, quanti disegni di Revit vanno nella scena, con quali
 // forbici, a che punto arriva il faro e come si e' disegnata la nuvola (al faro, scena tenuta, ripiego sopra tutto)
 static long g_sceneDraws = 0, g_sceneFaroAt = -1, g_scenePartNoFaro = 0, g_sceneFullNoFaro = 0; static long long g_sceneFirst = -1;
@@ -254,6 +289,8 @@ extern "C" __declspec(dllexport) void PdSetFlatHoverSkip(int on) { g_hoverSkipMo
 // era un passaggio del mouse e la scena tenuta ha gia' la nuvola. Opzione: PdSetFaroLate.
 static bool g_faroLateOn = true; static bool g_faroPend = false, g_faroLateNow = false; static float g_faroPendCam[32];
 static ID3D11DepthStencilState* g_faroPendDss = nullptr; static UINT g_faroPendRef = 0;
+static D3D11_VIEWPORT g_faroPendVp = {}; static bool g_faroPendHasVp = false;
+static D3D11_RECT g_faroPendSc = {}; static bool g_faroPendHasSc = false; static bool g_faroPendWhole = false;
 static long g_faroLate = 0, g_faroPendDrop = 0;
 static const long FaroLateDraws = 5;
 extern "C" __declspec(dllexport) void PdSetFaroLate(int on) { g_faroLateOn = on != 0; }
@@ -268,9 +305,17 @@ extern "C" __declspec(dllexport) void PdSetFaroLate(int on) { g_faroLateOn = on 
 // prima). Ora il salto vale con e senza trasparenza solo se l'opzione e' accesa. Nel diario «destinazione» dice se
 // l'immagine e' disegnata nella stessa scena dell'ultimo ridisegno intero (principale) o in un'altra.
 static bool g_skipOpaque = false;
-static void* g_mainSceneRes = nullptr;
 extern "C" __declspec(dllexport) void PdSetHoverSkipOpaque(int on) { g_skipOpaque = on != 0; }
-static void FaroPendClear() { g_faroPend = false; if (g_faroPendDss) { g_faroPendDss->Release(); g_faroPendDss = nullptr; } }
+static void FaroPendClear() { g_faroPend = false; g_faroPendHasVp = false; g_faroPendHasSc = false; g_faroPendWhole = false; if (g_faroPendDss) { g_faroPendDss->Release(); g_faroPendDss = nullptr; } }
+static void ResetFlatFrameState()
+{
+    g_faroDrawn = false; g_sceneDrawn = false;
+    g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1;
+    g_bakArm = false; g_bakRestored = false; g_fbDrewLast = false;
+    g_otherBound = false; g_otherSceneRes = nullptr; g_otherDraws = 0; g_otherFirst = -1; g_otherFaroAt = -1;
+    g_otherScOn = 0; g_otherSc = D3D11_RECT{}; g_faroOtherSkipNow = false; g_faroNotMainNow = false;
+    FaroPendClear(); g_faroLateNow = false;
+}
 // voce 304 (c): sezione lenta a comparire (5,7 s con «matrice non pronta» dopo il cambio di vista): se la prima ricerca
 // non trovava la matrice, la si ripeteva solo un segnale ogni 30, e in una vista ferma il segnale arriva ogni 0,7 s.
 // Ora, dopo un cambio di vista, si riprova a ogni segnale per i primi 20 tentativi, poi uno ogni 5.
@@ -289,82 +334,108 @@ static void GoodSwap(bool flat);
 extern "C" __declspec(dllexport) void PdSetFlatFaroDraw(int on) { g_noFaroDraw = on == 0; }
 static bool FaroMode() { return g_flatView && !g_noFaroDraw; }
 static bool HoverImage() { return !g_noHoverFix && g_bigSceneGen == g_viewGen && g_sceneDrawn && g_sceneDraws > 0 && g_sceneDraws < HoverSceneMax; }   // voce 303
-// voce 323 (diario del 7/12 20:35-20:41, change 320, campo «destinazione» della 318): le immagini del passaggio del
-// mouse (circa 31 disegni, faro in fondo) Revit le disegna in un'immagine diversa dalla scena dei ridisegni interi
-// («altra»: 178 col faro, 541 senza) e poi la mette sopra la scena. Disegnare la nuvola li' (318) la metteva sopra ai
-// riempimenti; nelle immagini senza faro no: da qui l'alternanza (grigio al centro 97 con la nuvola, 138 senza, nella
-// stessa sequenza). Ora in un'immagine che non e' la scena principale la nuvola non si disegna al faro ne' come ripiego:
-// c'e' gia' nella scena principale, sotto i riempimenti. Opzione: PdSetOtherTargetSkip.
-static bool g_noOtherTarget = false; static long g_otherTargetSkip = 0;
-extern "C" __declspec(dllexport) void PdSetOtherTargetSkip(int on) { g_noOtherTarget = on == 0; }
-static bool OtherTarget() { return !g_noOtherTarget && g_mainSceneRes && g_sceneRes && g_sceneRes != g_mainSceneRes && g_bigSceneGen == g_viewGen; }
-static bool FaroCovers() { return FaroMode() && (g_faroDrawn || (!g_noFaroKeep && g_sceneRes && !g_sceneDrawn) || HoverImage() || OtherTarget()); }
-extern "C" __declspec(dllexport) void PdSetFlatView(int flat, int useBeacon) { if ((flat != 0) != g_flatView) GoodSwap(flat != 0); g_flatView = flat != 0; g_flatBeacon = useBeacon != 0; }
+static bool HoverNoFaro() { return !g_noHoverFix && !g_faroDrawn && g_sceneDrawn && g_sceneDraws > 0 && ((g_sceneScOn && !g_drawnThisFrame) || HoverImage()); }   // voce 323
+static bool FaroCovers() { return FaroMode() && (g_faroDrawn || g_faroNotMainNow || (!g_noFaroKeep && !g_sceneDrawn) || HoverNoFaro()); }
+static bool g_uiArm = false, g_uiDone = false;
+// voce 324 (diario della 322: all'ingresso in pianta/sezione 5 immagini col disegno prima dell'interfaccia senza scena,
+// nuvola sopra tutto): in pianta/sezione col faro la nuvola sta al faro, il disegno prima dell'interfaccia non si arma
+static bool UiArmOk() { return !(FaroMode() && !g_noOtherTargetSkip); }
+extern "C" __declspec(dllexport) void PdSetFlatView(int flat, int useBeacon) { if ((flat != 0) != g_flatView) GoodSwap(flat != 0); g_flatView = flat != 0; g_flatBeacon = useBeacon != 0; if (flat != 0 && !g_noFaroDraw) { g_uiArm = false; g_uiDone = false; } }
 extern "C" __declspec(dllexport) void PdSetView(long long viewId)
 {
-    if (viewId != g_mView) { g_mView = viewId; g_mSlot = -1; g_mForce = 1; g_viewGen++; ClearForNewView(); }
+    if (viewId != g_mView) { g_mView = viewId; g_mSlot = -1; g_mForce = 1; g_viewGen++; g_camHW = 0; g_camHH = 0; ClearForNewView(); }
 }
 extern "C" __declspec(dllexport) void PdSetCameraInfo(const float* e, const float* d, const float* r, float target, float halfW, int persp)
 {
     for (int i = 0; i < 3; i++) { g_camE[i] = e[i]; g_camD[i] = d[i]; g_camR[i] = r[i]; }
     g_camT = target; g_camHW = halfW; g_camPersp = persp;
 }
+// voce 322: asse verticale della camera e spostamento del riquadro di ritaglio nelle viste prospettiche
+extern "C" __declspec(dllexport) void PdSetCameraUp(const float* u, float halfH, float offU, float offV)
+{
+    if (u) for (int i = 0; i < 3; i++) g_camUp[i] = u[i];
+    g_camHH = halfH; g_camOffU = offU; g_camOffV = offV;
+}
+static bool g_noFaroScissor = false, g_noDupSkip = true;
+extern "C" __declspec(dllexport) void PdSetFaroScissor(int on) { g_noFaroScissor = on == 0; }
+extern "C" __declspec(dllexport) void PdSetSkipDupSignal(int on) { (void)on; g_noDupSkip = true; }   // voce 323: in 3D Revit sovrascrive il primo passaggio con un disegno a schermo intero, mai saltare il secondo
 
 // punteggio di una trasformazione (una o due matrici): <0 se non è quella dal modello allo schermo
 static float Score(const float* A, int ta, const float* B, int tb, bool loose = false)
 {
-    float tgt[4], side[4], eye[4], far4[4];
+    float tgt[4], side[4], up4[4], eye[4], far4[4];
+    bool hasUp = g_camHH > 1e-6f;
     for (int i = 0; i < 3; i++)
     {
-        float c = g_camPersp ? g_camE[i] + g_camD[i] * g_camT : g_camE[i];
-        tgt[i] = c; side[i] = c + g_camR[i] * g_camHW; eye[i] = g_camE[i]; far4[i] = c + g_camD[i] * 10.0f;
+        float c = g_camPersp ? g_camE[i] + g_camD[i] * g_camT + (hasUp ? g_camR[i] * g_camOffU + g_camUp[i] * g_camOffV : 0.0f) : g_camE[i];
+        tgt[i] = c; side[i] = c + g_camR[i] * g_camHW; up4[i] = c + (hasUp ? g_camUp[i] * g_camHH : 0.0f);
+        eye[i] = g_camE[i]; far4[i] = c + g_camD[i] * 10.0f;
     }
-    tgt[3] = side[3] = eye[3] = far4[3] = 1;
-    float ct[4], cs[4], ce[4], cf[4], tmp[4];
+    tgt[3] = side[3] = up4[3] = eye[3] = far4[3] = 1;
+    float ct[4], cs[4], cu[4], ce[4], cf[4], tmp[4];
     Clip4(A, ta, tgt, ct); Clip4(A, ta, side, cs); Clip4(A, ta, eye, ce); Clip4(A, ta, far4, cf);
+    if (hasUp) Clip4(A, ta, up4, cu);
     if (B) { memcpy(tmp, ct, 16); Clip4(B, tb, tmp, ct); memcpy(tmp, cs, 16); Clip4(B, tb, tmp, cs);
-             memcpy(tmp, ce, 16); Clip4(B, tb, tmp, ce); memcpy(tmp, cf, 16); Clip4(B, tb, tmp, cf); }
-    if (!(ct[3] > 1e-6f) || !(cs[3] > 1e-6f)) return -1;
+             memcpy(tmp, ce, 16); Clip4(B, tb, tmp, ce); memcpy(tmp, cf, 16); Clip4(B, tb, tmp, cf);
+             if (hasUp) { memcpy(tmp, cu, 16); Clip4(B, tb, tmp, cu); } }
+    if (!(ct[3] > 1e-6f) || !(cs[3] > 1e-6f) || !(cf[3] > 1e-6f)) return -1;
     float x = ct[0] / ct[3], y = ct[1] / ct[3], z = ct[2] / ct[3];
     if (!(fabsf(x) <= 1.5f && fabsf(y) <= 1.5f)) return -1;
-    // voce 233: nel controllo della matrice gia' trovata non si guarda la profondita': il punto della camera puo' cadere
-    // oltre i piani vicino/lontano che Revit adatta al modello (zoom verso un punto lontano), e la matrice giusta
-    // risultava «non piu' valida»
+    // voce 233: nel controllo della matrice gia' trovata non si guarda l'intervallo [0,1] della profondita', ma un punto
+    // piu' lontano lungo la vista deve sempre avere profondita' maggiore (voce 322: scarta le righe con z costante = 1)
     if (!loose && !(z >= -0.02f && z <= 1.02f)) return -1;
-    float dx = fabsf(cs[0] / cs[3] - x);
-    if (!(dx > 0.3f && dx < 3.0f)) return -1;                    // mezza finestra a destra: circa 1 in coordinate dello schermo
+    if (!((cf[2] / cf[3] - z) > 1e-7f)) return -1;
+    float dx = cs[0] / cs[3] - x, dys = cs[1] / cs[3] - y;
+    if (!(dx > 0.3f && dx < 3.0f && fabsf(dys) < 0.5f * dx)) return -1;   // mezza finestra a destra: +1 lungo X, non inclinata
+    float dy = 1.0f;
+    if (hasUp)
+    {
+        if (!(cu[3] > 1e-6f)) return -1;
+        float dux = cu[0] / cu[3] - x; dy = cu[1] / cu[3] - y;
+        if (!(dy > 0.3f && dy < 3.0f && fabsf(dux) < 0.5f * dy)) return -1;   // voce 322: scarta matrici piatte o ruotate
+    }
     if (g_camPersp) { if (!(fabsf(ce[3]) < 0.02f * ct[3])) return -1; }   // prospettiva: w nullo nell'occhio
     else { if (!(fabsf(cf[3] - ct[3]) < 1e-3f * fabsf(ct[3]))) return -1; } // parallela: w costante
-    return 10.0f - (fabsf(x) + fabsf(y)) - fabsf(dx - 1.0f);
+    return 10.0f - (fabsf(x) + fabsf(y)) - fabsf(dx - 1.0f) - (hasUp ? 0.5f * fabsf(dy - 1.0f) : 0.0f);
 }
 // voce 316 (Sezione 56 del 3/12 10:22): appena aperta la vista la camera mandata dal plugin non era ancora quella giusta
 // (ampiezza dello zoom 135 ft, della camera 24 ft): con la riga 15, quella buona in pianta e sezione, il punto a destra
 // cadeva a 0,18 invece che a circa 1 e il controllo la scartava; la ricerca ha preso la riga 0, che porta la camera al
 // centro per caso, e la nuvola si e' vista storta e ferma sullo schermo per tutta la vista. Per le posizioni gia'
 // risultate buone il controllo ora guarda solo che sia una proiezione sensata (camera davanti, centro entro 3 volte la
-// finestra, ampiezza tra 1/50 e 20 volte quella attesa, prospettiva o parallela come la vista), non la misura esatta
-// che dipende dalla camera del plugin. Se poi la nuvola risulta fuori dalla finestra resta il controllo della 285.
+// finestra, ampiezza tra 1/50 e 20 volte quella attesa, assi orientati giusti e profondita' crescente), non la misura esatta.
 static bool g_noKnownLenient = false;
 extern "C" __declspec(dllexport) void PdSetKnownMatrixLenient(int on) { g_noKnownLenient = on == 0; }
 static float ScoreKnown(const float* A, int ta, const float* B, int tb)
 {
     if (g_noKnownLenient) return Score(A, ta, B, tb, true);
-    float tgt[4], side[4], eye[4], far4[4];
+    float tgt[4], side[4], up4[4], eye[4], far4[4];
+    bool hasUp = g_camHH > 1e-6f;
     for (int i = 0; i < 3; i++)
     {
-        float c = g_camPersp ? g_camE[i] + g_camD[i] * g_camT : g_camE[i];
-        tgt[i] = c; side[i] = c + g_camR[i] * g_camHW; eye[i] = g_camE[i]; far4[i] = c + g_camD[i] * 10.0f;
+        float c = g_camPersp ? g_camE[i] + g_camD[i] * g_camT + (hasUp ? g_camR[i] * g_camOffU + g_camUp[i] * g_camOffV : 0.0f) : g_camE[i];
+        tgt[i] = c; side[i] = c + g_camR[i] * g_camHW; up4[i] = c + (hasUp ? g_camUp[i] * g_camHH : 0.0f);
+        eye[i] = g_camE[i]; far4[i] = c + g_camD[i] * 10.0f;
     }
-    tgt[3] = side[3] = eye[3] = far4[3] = 1;
-    float ct[4], cs[4], ce[4], cf[4], tmp[4];
+    tgt[3] = side[3] = up4[3] = eye[3] = far4[3] = 1;
+    float ct[4], cs[4], cu[4], ce[4], cf[4], tmp[4];
     Clip4(A, ta, tgt, ct); Clip4(A, ta, side, cs); Clip4(A, ta, eye, ce); Clip4(A, ta, far4, cf);
+    if (hasUp) Clip4(A, ta, up4, cu);
     if (B) { memcpy(tmp, ct, 16); Clip4(B, tb, tmp, ct); memcpy(tmp, cs, 16); Clip4(B, tb, tmp, cs);
-             memcpy(tmp, ce, 16); Clip4(B, tb, tmp, ce); memcpy(tmp, cf, 16); Clip4(B, tb, tmp, cf); }
-    if (!(ct[3] > 1e-6f) || !(cs[3] > 1e-6f)) return -1;
-    float x = ct[0] / ct[3], y = ct[1] / ct[3];
+             memcpy(tmp, ce, 16); Clip4(B, tb, tmp, ce); memcpy(tmp, cf, 16); Clip4(B, tb, tmp, cf);
+             if (hasUp) { memcpy(tmp, cu, 16); Clip4(B, tb, tmp, cu); } }
+    if (!(ct[3] > 1e-6f) || !(cs[3] > 1e-6f) || !(cf[3] > 1e-6f)) return -1;
+    float x = ct[0] / ct[3], y = ct[1] / ct[3], z = ct[2] / ct[3];
     if (!(fabsf(x) <= 3.0f && fabsf(y) <= 3.0f)) return -1;
-    float dx = fabsf(cs[0] / cs[3] - x);
-    if (!(dx > 0.02f && dx < 20.0f)) return -1;
+    if (!((cf[2] / cf[3] - z) > 1e-7f)) return -1;
+    float dx = cs[0] / cs[3] - x, dys = cs[1] / cs[3] - y;
+    if (!(dx > 0.02f && dx < 20.0f && fabsf(dys) < 0.6f * dx)) return -1;
+    if (hasUp)
+    {
+        if (!(cu[3] > 1e-6f)) return -1;
+        float dux = cu[0] / cu[3] - x, dy = cu[1] / cu[3] - y;
+        if (!(dy > 0.02f && dy < 20.0f && fabsf(dux) < 0.6f * dy)) return -1;
+    }
     if (g_camPersp) { if (!(fabsf(ce[3]) < 0.02f * ct[3])) return -1; }
     else { if (!(fabsf(cf[3] - ct[3]) < 1e-3f * fabsf(ct[3]))) return -1; }
     return 1.0f;
@@ -379,7 +450,7 @@ static float ScoreKnown(const float* A, int ta, const float* B, int tb)
 struct BadM { int slot, off, t, off2, t2; };
 static BadM g_badM[8]; static int g_badN = 0; static long long g_badGen = -1;
 static bool g_reSearch = false; static int g_reSearchN = 0; static long long g_reSearchGen = -1; static long g_reSearchDone = 0, g_reSearchKept = 0;
-static int g_sigOut = 0;
+static int g_sigOut = 0, g_sigHidFresh = 0;
 static bool g_noReSearch = false;
 extern "C" __declspec(dllexport) void PdSetMatrixReSearch(int on) { g_noReSearch = on == 0; }
 // voce 288 (diario del 24/11 17:29-17:35): tornando in pianta dalle sezioni la ricerca sceglieva ogni volta una posizione
@@ -403,9 +474,19 @@ static void GoodSwap(bool)
 // segnali (fallito, ricerca: riga 15). Due rimedi. (1) La posizione buona per le viste 3D e per piante/sezioni si salva
 // tra una sessione e l'altra (il plugin la scrive in matrice.txt nella cartella del registro e la ridà all'avvio): la
 // prima ricerca la prova per prima con il controllo della 316. (2) Dopo una ricerca che non ha usato una posizione gia'
-// buona, i primi 10 segnali controllano la matrice ogni volta (non ogni 30); se il controllo fallisce, quella posizione
-// non si riprova in questa vista. Opzione: PdSetFreshMatrixCheck.
-static int g_mFreshN = 0; static bool g_noFreshCheck = false; static long g_freshFail = 0;
+// buona, i primi 10 segnali con camera cambiata controllano la matrice ogni volta (voce 322: a camera ferma il conteggio
+// non si consuma); se il controllo fallisce, quella posizione non si riprova in questa vista. Opzione: PdSetFreshMatrixCheck.
+static int g_mFreshN = 0, g_mFreshTot = 0; static bool g_noFreshCheck = false; static long g_freshFail = 0;
+static float g_freshCamE[3] = {}, g_freshCamD[3] = {}, g_freshCamHW = 0;
+static ID3D11Buffer* g_chkStg = nullptr; static UINT g_chkStgW = 0;
+static ID3D11Buffer* GetCheckStaging(ID3D11Device* dev, UINT w)
+{
+    if (g_chkStg && g_chkStgW >= w) return g_chkStg;
+    if (g_chkStg) { g_chkStg->Release(); g_chkStg = nullptr; g_chkStgW = 0; }
+    D3D11_BUFFER_DESC sd = {}; sd.ByteWidth = w; sd.Usage = D3D11_USAGE_STAGING; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (SUCCEEDED(dev->CreateBuffer(&sd, nullptr, &g_chkStg)) && g_chkStg) g_chkStgW = w;
+    return g_chkStg;
+}
 extern "C" __declspec(dllexport) void PdSetFreshMatrixCheck(int on) { g_noFreshCheck = on == 0; }
 extern "C" __declspec(dllexport) int PdGetGoodMatrix(int* v)
 {   // v[0..5] piante/sezioni, v[6..11] viste 3D: slot, riga, trasposta, seconda riga, trasposta seconda, larghezza
@@ -435,7 +516,7 @@ static bool IsBadM(int slot, int off, int t, int off2, int t2)
 }
 static void FindRevitMatrixEx(ID3D11DeviceContext* c, bool loose)
 {
-    g_mTries++; g_sigVis = 0;
+    g_mTries++; g_sigVis = 0; g_sigHidFresh = 0;
     if (g_camHW <= 0) { _snprintf_s(g_matInfo, sizeof(g_matInfo), _TRUNCATE, "camera non ancora ricevuta"); return; }
     ID3D11Device* dev = nullptr; c->GetDevice(&dev);
     if (!dev) return;
@@ -448,10 +529,10 @@ static void FindRevitMatrixEx(ID3D11DeviceContext* c, bool loose)
         if (!cbs[slot]) continue;
         D3D11_BUFFER_DESC d; cbs[slot]->GetDesc(&d);
         n += _snprintf_s(g_matInfo + n, sizeof(g_matInfo) - n, _TRUNCATE, " b%d=%u", slot, d.ByteWidth);
-        D3D11_BUFFER_DESC sd = {}; sd.ByteWidth = d.ByteWidth; sd.Usage = D3D11_USAGE_STAGING; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        ID3D11Buffer* st = nullptr;
-        if (FAILED(dev->CreateBuffer(&sd, nullptr, &st)) || !st) continue;
-        c->CopyResource(st, cbs[slot]);
+        ID3D11Buffer* st = GetCheckStaging(dev, d.ByteWidth);
+        if (!st) continue;
+        D3D11_BOX bx = { 0, 0, 0, d.ByteWidth, 1, 1 };
+        c->CopySubresourceRegion(st, 0, 0, 0, 0, cbs[slot], 0, &bx);
         D3D11_MAPPED_SUBRESOURCE m;
         if (SUCCEEDED(c->Map(st, 0, D3D11_MAP_READ, 0, &m)))
         {
@@ -490,7 +571,6 @@ static void FindRevitMatrixEx(ID3D11DeviceContext* c, bool loose)
                     }
             c->Unmap(st, 0);
         }
-        st->Release();
     }
     for (int k = 0; k < 4; k++) if (cbs[k]) cbs[k]->Release();
     if (best >= 0)
@@ -503,7 +583,9 @@ static void FindRevitMatrixEx(ID3D11DeviceContext* c, bool loose)
             bSlot, bOff, bOff2 >= 0 ? " per la riga " : "", bOff2 >= 0 ? "seconda matrice" : "", bT ? "per colonne" : "per righe");
         if (bOff2 >= 0) n += _snprintf_s(g_matInfo + n, sizeof(g_matInfo) - n, _TRUNCATE, " %d", bOff2);
         g_mFound = 1;
-        g_mFreshN = best >= 999.0f ? 0 : 10;   // voce 321: posizione nuova, si controlla ai prossimi 10 segnali
+        g_mFreshN = best >= 1000.0f ? 0 : 10;   // voce 321, 322: anche la posizione dell'altro tipo di vista si verifica
+        g_mFreshTot = 0;
+        memcpy(g_freshCamE, g_camE, sizeof(g_camE)); memcpy(g_freshCamD, g_camD, sizeof(g_camD)); g_freshCamHW = g_camHW;
     }
     else n += _snprintf_s(g_matInfo + n, sizeof(g_matInfo) - n, _TRUNCATE, "; matrice NON trovata (tentativo %ld)", g_mTries);
     if (best >= 0 && loose) n += _snprintf_s(g_matInfo + n, sizeof(g_matInfo) - n, _TRUNCATE, " (senza il controllo della profondita')");
@@ -535,19 +617,21 @@ static bool CheckMatrix(ID3D11DeviceContext* c)
     if (dev)
     {
         D3D11_BUFFER_DESC d; b->GetDesc(&d);
-        D3D11_BUFFER_DESC sd = {}; sd.ByteWidth = d.ByteWidth; sd.Usage = D3D11_USAGE_STAGING; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        ID3D11Buffer* st = nullptr;
-        if (SUCCEEDED(dev->CreateBuffer(&sd, nullptr, &st)) && st)
+        ID3D11Buffer* st = GetCheckStaging(dev, d.ByteWidth);
+        if (st)
         {
-            c->CopyResource(st, b);
+            D3D11_BOX bx = { 0, 0, 0, d.ByteWidth, 1, 1 };
+            c->CopySubresourceRegion(st, 0, 0, 0, 0, b, 0, &bx);
             D3D11_MAPPED_SUBRESOURCE m;
             if (SUCCEEDED(c->Map(st, 0, D3D11_MAP_READ, 0, &m)))
             {
                 const float* f = (const float*)m.pData;
-                ok = Score(f + g_mOff * 4, g_mT & 1, g_mOff2 >= 0 ? f + g_mOff2 * 4 : nullptr, (g_mT >> 1) & 1, true) >= 0;
+                bool isKnown = g_mSlot == g_goodSlot && g_mOff == g_goodOff && (g_mT & 1) == g_goodT && g_mOff2 == g_goodOff2 && g_mWidth == g_goodW;
+                const float* B = g_mOff2 >= 0 ? f + g_mOff2 * 4 : nullptr;
+                ok = (isKnown ? ScoreKnown(f + g_mOff * 4, g_mT & 1, B, (g_mT >> 1) & 1)
+                              : Score(f + g_mOff * 4, g_mT & 1, B, (g_mT >> 1) & 1, true)) >= 0;
                 c->Unmap(st, 0);
             }
-            st->Release();
         }
         dev->Release();
     }
@@ -555,6 +639,16 @@ static bool CheckMatrix(ID3D11DeviceContext* c)
     g_mChecks++;
     if (!ok) g_mBad++;
     return ok;
+}
+
+static bool FreshCamMoved()
+{
+    for (int i = 0; i < 3; i++)
+    {
+        if (fabsf(g_camE[i] - g_freshCamE[i]) > 1e-3f * fmaxf(1.0f, fabsf(g_freshCamE[i]))) return true;
+        if (fabsf(g_camD[i] - g_freshCamD[i]) > 1e-4f) return true;
+    }
+    return fabsf(g_camHW - g_freshCamHW) > 1e-3f * fmaxf(1.0f, g_freshCamHW);
 }
 
 // matrice di Revit valida per questo disegno? Se il buffer ha cambiato dimensione o è cambiata la vista si cerca di nuovo.
@@ -571,7 +665,7 @@ static bool EnsureMatrix(ID3D11DeviceContext* c)
         bool found = g_mSlot >= 0;
         if (!found) { g_mSlot = os; g_mOff = oo; g_mT = ot; g_mOff2 = oo2; g_mWidth = ow; g_reSearchKept++; g_reSearchN = 99; }
         else { g_reSearchDone++; g_viewGen++; }   // camere salvate con la posizione vecchia: non piu' valide
-        g_sigOut = 0;
+        g_sigOut = 0; g_sigHidFresh = 0;
         FT("E;matrice_nuvola_fuori_finestra;scartata=b%d_riga%d_%d;ricerca=%s;b%d_riga=%d;seconda=%d", os, oo, oo2, found ? "trovata" : "niente_tenuta_precedente", g_mSlot, g_mOff, g_mOff2);
     }
     if (g_mSlot >= 0)
@@ -583,7 +677,12 @@ static bool EnsureMatrix(ID3D11DeviceContext* c)
         else { g_wMiss = 0; g_wMatchView = g_mView; }   // voce 308: segnale con la larghezza giusta
         bool chk = (g_markers.load() % 30) == 0;
         bool fresh = g_mFreshN > 0 && !g_noFreshCheck;
-        if (fresh) { g_mFreshN--; chk = true; }   // voce 321
+        if (fresh)
+        {   // voce 322: a camera ferma il conteggio dei 10 controlli non si consuma (nella sessione 42 i primi 10 segnali erano da fermi)
+            bool mv = FreshCamMoved();
+            if (mv) { g_mFreshN--; memcpy(g_freshCamE, g_camE, sizeof(g_camE)); memcpy(g_freshCamD, g_camD, sizeof(g_camD)); g_freshCamHW = g_camHW; chk = true; }
+            else if (++g_mFreshTot >= 120) g_mFreshN = 0;
+        }
         if (g_mSlot >= 0 && chk && !CheckMatrix(c))
         {
             // voce 321: una posizione appena trovata che fallisce subito non si riprova in questa vista
@@ -600,7 +699,7 @@ static bool EnsureMatrix(ID3D11DeviceContext* c)
             g_mSlot = -1; FindRevitMatrix(c);
             bool found = g_mSlot >= 0;
             if (g_mSlot < 0) { g_mSlot = os; g_mOff = oo; g_mT = ot; g_mOff2 = oo2; g_mWidth = ow; g_mKept++; }
-            FT("X;controllo_matrice=fallito;ricerca=%s;b%d_riga=%d", found ? "trovata" : "niente_tenuta_precedente", g_mSlot, g_mOff);
+            FT("X;controllo_matrice=fallito;ricerca=%s;b%d_riga=%d;seconda=%d;col=%d", found ? "trovata" : "niente_tenuta_precedente", g_mSlot, g_mOff, g_mOff2, g_mT);
         }
     }
     bool retry = (g_markers.load() % 30) == 1;
@@ -610,7 +709,7 @@ static bool EnsureMatrix(ID3D11DeviceContext* c)
         g_mMiss++;
         if (!retry && (g_mMiss <= 20 || g_mMiss % 5 == 0)) { retry = true; g_fastRetries++; }
     }
-    if (g_mSlot < 0 && (g_mForce || retry)) { g_mForce = 0; FindRevitMatrix(c); FT("X;ricerca_matrice=%s;b%d_riga=%d", g_mSlot >= 0 ? "trovata" : "NON_trovata", g_mSlot, g_mOff); }
+    if (g_mSlot < 0 && (g_mForce || retry)) { g_mForce = 0; FindRevitMatrix(c); FT("X;ricerca_matrice=%s;b%d_riga=%d;seconda=%d;col=%d", g_mSlot >= 0 ? "trovata" : "NON_trovata", g_mSlot, g_mOff, g_mOff2, g_mT); }
     return g_mSlot >= 0;
 }
 
@@ -753,11 +852,12 @@ static bool g_qPend[QN] = {};
 // confronto di profondita' (occlusione). Triangoli in finestra ma zero pixel = la profondita' copiata copre tutto;
 // zero triangoli in finestra = camera sbagliata. Nel diario: G;...;fonte=...;in_finestra=...;pixel=...
 static ID3D11Query* g_qOcc[QN] = {}; static ID3D11Query* g_qStat[QN] = {};
-static int g_qSrc[QN] = {}; static long long g_qPts[QN] = {}; static bool g_qNoDepth[QN] = {};
+static int g_qSrc[QN] = {}, g_qSel[QN] = {}; static long long g_qPts[QN] = {}; static bool g_qNoDepth[QN] = {};
 static int g_drawSrc = 0;          // 0 segnale, 1 Present di un fotogramma completo, 2 interrotto con la sua camera, 3 interrotto con la precedente
 static bool g_noDepth = false;     // disegno senza confronto di profondita' (vedi g_depthOffUntil)
 static double g_depthOffUntil = 0; // fino a quando i disegni al Present ignorano la profondita' copiata
 static double g_badCurUntil = 0;   // fino a quando non si usano le camere trovate nei fotogrammi interrotti
+static UINT64 g_lastFullOcc = 0; static long g_lastFullOccGen = -1; static int g_intZeroOcc = 0;   // voce 322
 static long g_qDepthBlock = 0, g_qCamOut = 0, g_qVisible = 0;
 static const char* SrcName(int k) { return k == 0 ? "segnale" : k == 1 ? "present_completo" : k == 2 ? "interrotto_sua_camera" : k == 4 ? "faro" : "interrotto_precedente"; }
 static int g_qIdx = 0;
@@ -778,14 +878,20 @@ static void GpuCollect(ID3D11DeviceContext* c)
         bool hasSt = g_qStat[k] && c->GetData(g_qStat[k], &ps, sizeof(ps), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
         if ((g_qOcc[k] && !hasOcc) || (g_qStat[k] && !hasSt)) continue;
         g_qPend[k] = false;
-        if (hasOcc && hasSt && g_qPts[k] > 20000)
+        if (hasOcc && hasSt && g_qPts[k] > 20000 && g_qSel[k] != 2)   // voce 322: la passata dei soli punti trasparenti dei link non fa testo
         {
             double now = QpcMs();
+            bool fullDraw = g_qSrc[k] == 0 || g_qSrc[k] == 1 || g_qSrc[k] == 4;
+            if (fullDraw && !g_qNoDepth[k]) { g_lastFullOcc = occ; g_lastFullOccGen = g_viewGen; if (occ > 0) g_intZeroOcc = 0; }
             if (g_qSrc[k] == 4) { if (ps.CPrimitives > 2000 && occ == 0) g_faroHid++; else if (occ > 0) g_faroVis++; }   // voce 298
             if (ps.CPrimitives > 2000 && occ == 0 && !g_qNoDepth[k] && g_qSrc[k] != 4)
-            {   // punti nella finestra ma nessun pixel oltre la profondita': per 400 ms al Present si disegna senza
+            {   // punti nella finestra ma nessun pixel oltre la profondita': solo se nell'ultimo fotogramma completo la nuvola si vedeva
                 g_qDepthBlock++;
-                if (g_qSrc[k] != 0) { if (now > g_depthOffUntil) FT("E;profondita_copre_tutto;fonte=%s;in_finestra=%llu", SrcName(g_qSrc[k]), ps.CPrimitives); g_depthOffUntil = now + 400; }
+                if (!fullDraw && g_lastFullOccGen == g_viewGen && g_lastFullOcc > 5000 && ++g_intZeroOcc >= 2)
+                {
+                    if (now > g_depthOffUntil) FT("E;profondita_copre_tutto;fonte=%s;in_finestra=%llu", SrcName(g_qSrc[k]), ps.CPrimitives);
+                    g_depthOffUntil = now + 400;
+                }
             }
             else if (ps.CPrimitives == 0)
             {   // nessun punto nella finestra: con una camera presa da un fotogramma interrotto, la si scarta per 1 s
@@ -801,9 +907,9 @@ static void GpuCollect(ID3D11DeviceContext* c)
                 }
                 if (g_qSrc[k] == 2) { if (now > g_badCurUntil) FT("E;camera_interrotto_fuori_finestra"); g_badCurUntil = now + 1000; }
             }
-            else
+            else if (occ > 0)
             {
-                g_qVisible++;
+                g_qVisible++; g_intZeroOcc = 0;
                 if (g_qSrc[k] == 0 || g_qSrc[k] == 4)
                 {
                     g_sigOut = 0;
@@ -822,7 +928,7 @@ static void GpuCollect(ID3D11DeviceContext* c)
         g_gpuSum += ms; g_gpuN++; if (ms > g_gpuMax) g_gpuMax = ms;
     }
 }
-static int GpuBegin(ID3D11DeviceContext* c)
+static int GpuBegin(ID3D11DeviceContext* c, int sel = 0)
 {
     GpuCollect(c);
     int k = g_qIdx % QN;
@@ -845,7 +951,7 @@ static int GpuBegin(ID3D11DeviceContext* c)
     c->End(g_qBeg[k]);
     if (g_qOcc[k]) c->Begin(g_qOcc[k]);
     if (g_qStat[k]) c->Begin(g_qStat[k]);
-    g_qSrc[k] = g_drawSrc; g_qNoDepth[k] = g_noDepth; g_qPts[k] = 0;
+    g_qSrc[k] = g_drawSrc; g_qSel[k] = sel; g_qNoDepth[k] = g_noDepth; g_qPts[k] = 0;
     return k;
 }
 static void GpuEnd(ID3D11DeviceContext* c, int k)
@@ -907,7 +1013,7 @@ static float g_depthBias = 0;
 static int g_inOurDraw = 0;
 static bool g_curWin = false;   // voce 270: la destinazione attuale e' l'immagine della finestra (aggiornato a ogni cambio)   // voce 269: dentro un nostro disegno (DrawPointsCore): i disegni che passano dagli agganci sono nostri
 static ID3D11DepthStencilView* g_winModelDsv = nullptr;
-static bool g_uiArm = false, g_uiDone = false, g_uiFull = false, g_depthNoWrite = false;
+static bool g_uiFull = false, g_depthNoWrite = false;
 static ID3D11RenderTargetView* g_uiRtv = nullptr;
 static long g_uiDraws = 0, g_presentDraws = 0;
 // voce 259: punti con la propria opacita' (byte alto del colore; analisi con i link «trasparenti»). sel: 0 = tutti,
@@ -920,7 +1026,7 @@ extern "C" __declspec(dllexport) void PdSetPointAlpha(int on) { g_ptAlpha = on !
 static void DrawPointsCore(ID3D11DeviceContext* c, ID3D11Buffer* matBuf, int off, int t, int off2, int t2, const D3D11_VIEWPORT& vp, int sel = 0)
 {
     struct In { In() { g_inOurDraw++; } ~In() { g_inOurDraw--; } } inOur;
-    int qk = GpuBegin(c);
+    int qk = GpuBegin(c, sel);
     c->IASetInputLayout(nullptr);
     c->IASetIndexBuffer(g_quadIb, DXGI_FORMAT_R32_UINT, 0);
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1134,6 +1240,7 @@ static bool DepthRead(ID3D11DeviceContext* c, ID3D11DepthStencilView* dsv, doubl
     return ok;
 }
 // voce 271: valori di profondita' di un buffer, un punto ogni 8 pixel (0 = vuoto)
+static ID3D11Texture2D* g_dgStg = nullptr;
 static bool DepthGrid(ID3D11DeviceContext* c, ID3D11DepthStencilView* dsv, std::vector<float>& z)
 {
     z.clear();
@@ -1144,13 +1251,17 @@ static bool DepthGrid(ID3D11DeviceContext* c, ID3D11DepthStencilView* dsv, std::
     bool d24 = d.Format == DXGI_FORMAT_R24G8_TYPELESS || d.Format == DXGI_FORMAT_D24_UNORM_S8_UINT;
     bool f32 = d.Format == DXGI_FORMAT_R32_TYPELESS || d.Format == DXGI_FORMAT_D32_FLOAT;
     if ((!d24 && !f32) || d.SampleDesc.Count != 1) { r->Release(); return false; }
-    D3D11_TEXTURE2D_DESC sd = d; sd.Usage = D3D11_USAGE_STAGING; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; sd.MiscFlags = 0;
-    sd.MipLevels = 1; sd.ArraySize = 1;
-    ID3D11Texture2D* st = nullptr;
-    if (FAILED(g_realDev->CreateTexture2D(&sd, nullptr, &st)) || !st) { r->Release(); return false; }
-    c->CopyResource(st, r);
+    D3D11_TEXTURE2D_DESC kd = {}; if (g_dgStg) g_dgStg->GetDesc(&kd);
+    if (!g_dgStg || kd.Width != d.Width || kd.Height != d.Height || kd.Format != d.Format)
+    {
+        if (g_dgStg) { g_dgStg->Release(); g_dgStg = nullptr; }
+        D3D11_TEXTURE2D_DESC sd = d; sd.Usage = D3D11_USAGE_STAGING; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; sd.MiscFlags = 0;
+        sd.MipLevels = 1; sd.ArraySize = 1;
+        if (FAILED(g_realDev->CreateTexture2D(&sd, nullptr, &g_dgStg)) || !g_dgStg) { r->Release(); return false; }
+    }
+    c->CopyResource(g_dgStg, r);
     D3D11_MAPPED_SUBRESOURCE m; bool ok = false;
-    if (SUCCEEDED(c->Map(st, 0, D3D11_MAP_READ, 0, &m)))
+    if (SUCCEEDED(c->Map(g_dgStg, 0, D3D11_MAP_READ, 0, &m)))
     {
         for (UINT y = 0; y < d.Height; y += 8)
         {
@@ -1162,9 +1273,9 @@ static bool DepthGrid(ID3D11DeviceContext* c, ID3D11DepthStencilView* dsv, std::
             }
         }
         ok = true;
-        c->Unmap(st, 0);
+        c->Unmap(g_dgStg, 0);
     }
-    st->Release(); r->Release();
+    r->Release();
     return ok;
 }
 // voce 271: confronto tra la copia della scena (a) e l'altro buffer di profondita' della scena (b), per il diario
@@ -1220,7 +1331,6 @@ static void TrPresent(IDXGISwapChain* s, bool full, ID3D11DepthStencilView* fbDs
     else if (g_trArm && !g_trDone) { g_trArm = false; g_trRec = true; g_trLen = 0; g_trBuf[0] = 0; g_trN = 0; g_trDraws = 0; g_trSrvSig = -1; }
 }
 static UINT g_fbW = 0, g_fbH = 0;
-static bool g_drawnThisFrame = false;
 static ID3D11Buffer* g_fbMat = nullptr;
 static long g_fbNormal = 0, g_fbDrawn = 0, g_fbNoMat = 0, g_fbOther = 0, g_fbAgree = 0, g_fbCompared = 0, g_fbRejected = 0;
 static int MatFloats() { return g_mOff2 >= 0 ? 32 : 16; }
@@ -1509,6 +1619,10 @@ static int BestValidCand()
     return b;
 }
 
+static void* g_sigRtvRes = nullptr; static void* g_sigDsvRes = nullptr;
+static bool g_sigDrewPts = false; static float g_sigCam[32] = {}; static long g_dupSigSkipped = 0;
+static D3D11_RECT g_cropRect = {}; static long g_cropRectGen = -1;
+
 static void ShaderDraw(ID3D11DeviceContext* c)
 {
     // la matrice si cerca anche prima che il plugin passi i blocchi (il plugin aspetta che sia trovata)
@@ -1517,27 +1631,42 @@ static void ShaderDraw(ID3D11DeviceContext* c)
         if (g_wSkipNow) { g_wSkipNow = false; FT("M;salto=altro_buffer"); return; }   // voce 308: altro passaggio di Revit
         g_skipMatrix++; FT("M;salto=matrice_non_pronta"); return;
     }
+    void* rtvRes = nullptr; void* dsvRes = nullptr;
+    bool wasDrawn = g_drawnThisFrame, sameSigCam = false;
     // voce 209: buffer della matrice, destinazione e profondita' di questo fotogramma normale, per i fotogrammi interrotti
     {
         ID3D11Buffer* b = nullptr; c->VSGetConstantBuffers(g_mSlot, 1, &b);
         if (b) { g_capBuf = b; b->Release(); }
+        int mBytes = (g_mOff2 >= 0 ? 32 : 16) * 4;
         // voce 287: camera uguale a quella del fotogramma completo precedente? (serve a riconoscere i veri fotogrammi parziali)
-        bool sameCam = g_hasRef && g_hasLastCap && g_refGen == g_viewGen && memcmp(g_refRaw, g_lastCap, (g_mOff2 >= 0 ? 32 : 16) * 4) == 0;
+        bool sameCam = g_hasRef && g_hasLastCap && g_refGen == g_viewGen && memcmp(g_refRaw, g_lastCap, mBytes) == 0;
+        sameSigCam = g_sigDrewPts && g_hasLastCap && memcmp(g_sigCam, g_lastCap, mBytes) == 0;
         if (g_hasLastCap) { memcpy(g_refRaw, g_lastCap, sizeof(g_refRaw)); g_hasRef = true; g_refGen = g_viewGen; memcpy(g_chainRaw, g_lastCap, sizeof(g_chainRaw)); g_chainGen = g_viewGen; g_chainFromBeacon = false; }
         ID3D11RenderTargetView* rtv = nullptr; ID3D11DepthStencilView* dsv = nullptr;
         c->OMGetRenderTargets(1, &rtv, &dsv);
-        if (rtv) rtv->Release();
+        if (rtv) { ID3D11Resource* rr = nullptr; rtv->GetResource(&rr); rtvRes = rr; if (rr) rr->Release(); rtv->Release(); }
+        if (dsv) { ID3D11Resource* dr = nullptr; dsv->GetResource(&dr); dsvRes = dr; if (dr) dr->Release(); }
         if (g_fbDsv != dsv) { if (g_fbDsv) g_fbDsv->Release(); g_fbDsv = dsv; } else if (dsv) dsv->Release();
+        if (g_flatView && rtvRes && !IsWindowImage((ID3D11Resource*)rtvRes))   // voce 323: destinazione della scena nota gia' dal primo fotogramma
+        {
+            // voce 324: la destinazione del segnale (fotogramma completo) e' la scena principale; se ne tiene la misura
+            // per riconoscere l'altra immagine (stessa misura) in cui Revit disegna il passaggio del mouse
+            g_mainSceneRes = rtvRes; g_mainSceneGen = g_viewGen; g_mainSceneW = 0; g_mainSceneH = 0;
+            {
+                D3D11_RESOURCE_DIMENSION dim; ((ID3D11Resource*)rtvRes)->GetType(&dim);
+                if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) { D3D11_TEXTURE2D_DESC md = {}; ((ID3D11Texture2D*)rtvRes)->GetDesc(&md); g_mainSceneW = md.Width; g_mainSceneH = md.Height; }
+            }
+            g_sceneRes = rtvRes; g_sceneBound = true; g_sceneDrawn = true; g_otherBound = false;
+            g_bigSceneGen = g_viewGen;
+        }
         UINT nv = 1; c->RSGetViewports(&nv, &g_fbVp);
         g_drawnThisFrame = true;
         g_dzArm = true;
         g_postWant = g_flatView && !g_noPost;   // voce 294: impara il prossimo disegno di Revit
         // voce 229: forbici di Revit attive al segnale = fotogramma parziale
-        // voce 287 (sezione 38 del 24/11 17:32): nelle sezioni Revit tiene le forbici sul riquadro di ritaglio della vista
-        // in ogni fotogramma, anche mentre si sposta o si zooma. Tutti i fotogrammi risultavano «parziali» (137 su 138):
-        // la nuvola teneva l'elenco dei blocchi e la profondita' del fotogramma prima, con un'altra camera, e si vedeva
-        // tagliata o coperta male. Ora un fotogramma e' parziale solo se la camera non e' cambiata (mouse sopra un
-        // elemento, selezione); altrimenti le forbici si rispettano ma il fotogramma vale come completo.
+        // voce 287, 322: nelle sezioni e nelle viste ritagliate Revit tiene sempre le forbici sul riquadro della vista.
+        // Quando la vista si muove si ricorda quel riquadro (g_cropRect); da fermi, se le forbici coincidono col riquadro
+        // della vista, il fotogramma e' intero (altrimenti l'elenco dei blocchi restava bloccato da fermi).
         g_partial = false; g_scRect = false;
         ID3D11RasterizerState* rrs = nullptr; c->RSGetState(&rrs);
         D3D11_RASTERIZER_DESC rrd = {}; if (rrs) { rrs->GetDesc(&rrd); rrs->Release(); }
@@ -1547,10 +1676,22 @@ static void ShaderDraw(ID3D11DeviceContext* c)
             if (ns > 0 && PartialRect(sr, g_fbVp, g_partRect))
             {
                 g_scRect = true;
-                if (FlatSimple()) g_cropFrames++;   // voce 290: in pianta/sezione mai «parziale», le forbici si rispettano
-                else if (sameCam || g_noCropFix) { g_partial = true; g_partMarker++; g_partLast = g_partRect; } else g_cropFrames++;
+                bool isCrop = !g_noCropFix && g_cropRectGen == g_viewGen
+                    && labs(g_partRect.left - g_cropRect.left) <= 2 && labs(g_partRect.top - g_cropRect.top) <= 2
+                    && labs(g_partRect.right - g_cropRect.right) <= 2 && labs(g_partRect.bottom - g_cropRect.bottom) <= 2;
+                if (FlatSimple() || isCrop) g_cropFrames++;
+                else if (!sameCam && !g_noCropFix) { g_cropRect = g_partRect; g_cropRectGen = g_viewGen; g_cropFrames++; }
+                else { g_partial = true; g_partMarker++; g_partLast = g_partRect; }
             }
         }
+    }
+    // voce 322: in 3D Revit chiama il segnale due volte per ogni Present sullo stesso buffer e con la stessa camera:
+    // ridisegnare 3 M punti una seconda volta non cambia un pixel e raddoppia il costo sulla scheda video
+    if (!g_noDupSkip && !FaroMode() && wasDrawn && g_sigDrewPts && rtvRes != nullptr && rtvRes == g_sigRtvRes && dsvRes == g_sigDsvRes && sameSigCam)
+    {
+        g_dupSigSkipped++;
+        FT("M;salto=doppio_segnale");
+        return;
     }
     {
         long long pts = 0; for (const PdItem& it : g_ready) pts += it.count;
@@ -1585,6 +1726,7 @@ static void ShaderDraw(ID3D11DeviceContext* c)
     g_useScissor = g_partial || g_scRect;   // voce 229, 287: le forbici di Revit sono gia' impostate, basta rispettarle
     g_drawSrc = 0; g_noDepth = false;
     DrawPointsCore(c, rcb, g_mOff, g_mT & 1, g_mOff2, (g_mT >> 1) & 1, vp, g_ptAlpha ? 1 : 0);   // voce 259: i trasparenti al Present
+    g_sigRtvRes = rtvRes; g_sigDsvRes = dsvRes; memcpy(g_sigCam, g_refRaw, sizeof(g_sigCam)); g_sigDrewPts = true;
     g_useScissor = false;
     if (pdz) g_depthNoWrite = false;
     st.Restore(c);
@@ -1601,9 +1743,10 @@ static void ShaderDraw(ID3D11DeviceContext* c)
 // Disegno dei punti nell'immagine della finestra, con il buffer di profondita' di Revit e la camera cam (formato del
 // buffer di Revit). Restituisce true se ha disegnato.
 // voce 259: sel -1 = tutta la nuvola (pieni e poi trasparenti se ce ne sono), 2 = solo i punti trasparenti
-static bool DrawAtPresent(IDXGISwapChain* s, const float* cam, ID3D11DepthStencilView* dsv, const D3D11_RECT* sc, bool whole = false, int sel = -1)
+static bool DrawAtPresent(IDXGISwapChain* s, const float* cam, ID3D11DepthStencilView* dsv, const D3D11_RECT* sc, bool whole = false, int sel = -1, const D3D11_VIEWPORT* vpOverride = nullptr)
 {
     if (!dsv || !ShaderInit(g_realDev)) return false;
+    const D3D11_VIEWPORT& vpUse = (vpOverride && vpOverride->Width >= 1) ? *vpOverride : g_fbVp;
     bool done = false;
     ID3D11Texture2D* bb = nullptr;
     if (g_uiRtv) { ID3D11Resource* ur = nullptr; g_uiRtv->GetResource(&ur); bb = (ID3D11Texture2D*)ur; if (!bb) return false; }   // voce 268
@@ -1630,7 +1773,7 @@ static bool DrawAtPresent(IDXGISwapChain* s, const float* cam, ID3D11DepthStenci
             c->Unmap(g_fbMat, 0);
             SavedState st; st.Save(c, true);
             c->OMSetRenderTargets(1, &rtv, dsv);
-            c->RSSetViewports(1, &g_fbVp);
+            c->RSSetViewports(1, &vpUse);
             // voce 229: fotogramma parziale, solo dentro il rettangolo ridisegnato da Revit
             D3D11_RECT oldSc[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]; UINT nOld = 0;
             if (sc)
@@ -1640,9 +1783,9 @@ static bool DrawAtPresent(IDXGISwapChain* s, const float* cam, ID3D11DepthStenci
             }
             // voce 247: camera dal faro = matrice intera nella prima, identita' nella seconda (usata solo se serve)
             int o2 = whole ? 4 : (g_mOff2 >= 0 ? 4 : -1), t2 = whole ? 1 : (g_mT >> 1) & 1;
-            if (sel == 2) DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, g_fbVp, 2);
-            else if (g_ptAlpha && !Transparent()) { DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, g_fbVp, 1); DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, g_fbVp, 2); }
-            else DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, g_fbVp);
+            if (sel == 2) DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, vpUse, 2);
+            else if (g_ptAlpha && !Transparent()) { DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, vpUse, 1); DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, vpUse, 2); }
+            else DrawPointsCore(c, g_fbMat, 0, g_mT & 1, o2, t2, vpUse);
             if (sc) { g_useScissor = false; c->RSSetScissorRects(nOld, nOld ? oldSc : nullptr); }
             st.Restore(c);
             done = true;
@@ -1952,7 +2095,7 @@ static bool g_meshTol = true; static ID3D11RasterizerState* g_meshRs = nullptr;
 // profondita' di Revit, stessa camera) e la mesh delle immagini intermedie si scrive con lo stesso scarto: in movimento la
 // nuvola si comporta come da ferma. Finche' non c'e' una misura per la vista vale la tolleranza di 1 cm (274).
 static bool g_meshRevUsed = false;
-static double g_revOff = 0; static long g_revOffGen = -1; static double g_revOffAt = -1e9, g_revOffA = 0;
+static double g_revOff = 0; static long g_revOffGen = -1; static double g_revOffAt = -1e9, g_revOffA = 0, g_revOffMeasA = 0;
 static long g_revOffN = 0; static double g_revOffCm = 0;
 extern "C" __declspec(dllexport) void PdSetMeshTolerance(int on) { g_meshTol = on != 0; }
 // voce 314: shader della profondita' spostata. Ogni triangolo della griglia (2 per cella di G.z pixel) legge le
@@ -2235,7 +2378,7 @@ static void MeshVsRevit(ID3D11DeviceContext* c, ID3D11DepthStencilView* revit, c
         if (w.size() >= (size_t)(0.02 * n))
         {
             double med = w[w.size() / 2];
-            if (med > 0) { g_revOff = med; g_revOffGen = g_viewGen; g_revOffA = a; g_revOffN++; g_revOffCm = med * toCm; }
+            if (med > 0) { g_revOff = med; g_revOffGen = g_viewGen; g_revOffA = a; g_revOffMeasA = a; g_revOffN++; g_revOffCm = med * toCm; }
             if (log) FT("X;scarto_revit;mediano=%.3g;cm=%.2f;pixel=%zu;usato=%d", med, med * toCm, w.size(), med > 0 ? 1 : 0);
         }
     }
@@ -2249,9 +2392,10 @@ static bool BeaconCamera(float* raw);      // voce 302: definite piu' avanti
 static bool BeaconFlatDepth(float* raw);
 static void DrawFaro(ID3D11DeviceContext* c)
 {   // voce 297
-    if (!FaroMode() || g_faroDrawn || g_inOurDraw || !g_shaderOn || g_ready.empty() || !g_hasRef || g_refGen != g_viewGen) return;
+    if (!FaroMode() || g_faroDrawn || g_inOurDraw || !g_shaderOn) return;
     ID3D11RenderTargetView* rt = nullptr; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(1, &rt, &ds);
-    if (rt && ds)
+    if (rt) NoteFlatScene(rt);   // voce 323: riconosce la scena anche al primo fotogramma (prima che elenco o camera siano pronti)
+    if (rt && ds && !g_ready.empty() && g_hasRef && g_refGen == g_viewGen)
     {
         float cam[32]; memcpy(cam, g_refRaw, sizeof(cam));
         if (!g_noFaroCam)
@@ -2263,28 +2407,43 @@ static void DrawFaro(ID3D11DeviceContext* c)
         ID3D11DepthStencilState* rd = nullptr; UINT rref = 0; c->OMGetDepthStencilState(&rd, &rref);
         if (rd) { D3D11_DEPTH_STENCIL_DESC dd; rd->GetDesc(&dd); _snprintf_s(g_faroDssInfo, sizeof(g_faroDssInfo), _TRUNCATE, "profondita' %s, confronto %d, scrittura %s, stencil %s", dd.DepthEnable ? "si'" : "no", (int)dd.DepthFunc, dd.DepthWriteMask ? "si'" : "no", dd.StencilEnable ? "si'" : "no"); }
         else _snprintf_s(g_faroDssInfo, sizeof(g_faroDssInfo), _TRUNCATE, "stato predefinito");
+        // voce 322: finestra e forbici che Revit ha impostato per questa passata (nelle immagini di passaggio del mouse
+        // Revit ridisegna solo un rettangolo della scena: senza le sue forbici la nuvola usciva dal rettangolo e copriva
+        // i riempimenti gia' finiti nel resto della vista)
+        D3D11_VIEWPORT fVp = {}; UINT nfv = 1; c->RSGetViewports(&nfv, &fVp);
+        bool hasFVp = nfv > 0 && fVp.Width >= 1;
+        D3D11_RECT fSc = {}; bool hasFSc = false;
+        if (!g_noFaroScissor)
+        {
+            ID3D11RasterizerState* frs = nullptr; c->RSGetState(&frs);
+            D3D11_RASTERIZER_DESC frd = {}; if (frs) { frs->GetDesc(&frd); frs->Release(); }
+            if (frd.ScissorEnable) { UINT ns = 1; c->RSGetScissorRects(&ns, &fSc); hasFSc = ns > 0 && fSc.right > fSc.left && fSc.bottom > fSc.top; }
+        }
         SavedState st; st.Save(c, true);
         g_uiRtv = rt; g_drawSrc = 4; g_noDepth = false;   // voce 298: fonte "faro" (misure come al segnale)
         if (!g_noFaroDss && rd) { g_faroDss = rd; g_faroDssRef = rref; }
-        { ID3D11Resource* sr = nullptr; rt->GetResource(&sr); g_sceneRes = sr; g_sceneBound = true; g_sceneDrawn = true;   // voce 299
-          if (sr && !g_noHoverFix && !g_hoverSkipMode)
-          {   // voce 303: copia della scena prima della nuvola, da rimettere se l'immagine risulta di passaggio del mouse
-              D3D11_RESOURCE_DIMENSION dim; sr->GetType(&dim);
-              if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
-              {
-                  D3D11_TEXTURE2D_DESC sd = {}; ((ID3D11Texture2D*)sr)->GetDesc(&sd);
-                  D3D11_TEXTURE2D_DESC bd = {}; if (g_sceneBak) g_sceneBak->GetDesc(&bd);
-                  if (!g_sceneBak || bd.Width != sd.Width || bd.Height != sd.Height || bd.Format != sd.Format || bd.SampleDesc.Count != sd.SampleDesc.Count || bd.MipLevels != sd.MipLevels || bd.ArraySize != sd.ArraySize)
-                  {
-                      if (g_sceneBak) { g_sceneBak->Release(); g_sceneBak = nullptr; }
-                      D3D11_TEXTURE2D_DESC nd = sd; nd.BindFlags = 0; nd.CPUAccessFlags = 0; nd.Usage = D3D11_USAGE_DEFAULT; nd.MiscFlags = 0;
-                      ID3D11Device* dv = nullptr; c->GetDevice(&dv);
-                      if (dv) { if (FAILED(dv->CreateTexture2D(&nd, nullptr, &g_sceneBak))) { g_sceneBak = nullptr; g_bakFail++; } dv->Release(); }
-                  }
-                  if (g_sceneBak) { c->CopyResource(g_sceneBak, sr); g_bakArm = true; }
-              }
-          }
-          if (sr) sr->Release(); }
+        if (!g_noHoverFix && !g_hoverSkipMode)
+        {   // voce 303: copia della scena prima della nuvola, da rimettere se l'immagine risulta di passaggio del mouse
+            ID3D11Resource* sr = nullptr; rt->GetResource(&sr);
+            if (sr)
+            {
+                D3D11_RESOURCE_DIMENSION dim; sr->GetType(&dim);
+                if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
+                {
+                    D3D11_TEXTURE2D_DESC sd = {}; ((ID3D11Texture2D*)sr)->GetDesc(&sd);
+                    D3D11_TEXTURE2D_DESC bd = {}; if (g_sceneBak) g_sceneBak->GetDesc(&bd);
+                    if (!g_sceneBak || bd.Width != sd.Width || bd.Height != sd.Height || bd.Format != sd.Format || bd.SampleDesc.Count != sd.SampleDesc.Count || bd.MipLevels != sd.MipLevels || bd.ArraySize != sd.ArraySize)
+                    {
+                        if (g_sceneBak) { g_sceneBak->Release(); g_sceneBak = nullptr; }
+                        D3D11_TEXTURE2D_DESC nd = sd; nd.BindFlags = 0; nd.CPUAccessFlags = 0; nd.Usage = D3D11_USAGE_DEFAULT; nd.MiscFlags = 0;
+                        ID3D11Device* dv = nullptr; c->GetDevice(&dv);
+                        if (dv) { if (FAILED(dv->CreateTexture2D(&nd, nullptr, &g_sceneBak))) { g_sceneBak = nullptr; g_bakFail++; } dv->Release(); }
+                    }
+                    if (g_sceneBak) { c->CopyResource(g_sceneBak, sr); g_bakArm = true; }
+                }
+                sr->Release();
+            }
+        }
         g_sceneFaroAt = g_sceneDraws;   // voce 300
         g_faroAfterSig = g_drawnThisFrame ? 1 : 0;   // voce 301: segnale (camera di questa immagine) gia' arrivato?
         g_faroSameCam = g_hasPrevFaroCam && memcmp(cam, g_prevFaroCam, sizeof(cam)) == 0;   // voce 303
@@ -2299,16 +2458,17 @@ static void DrawFaro(ID3D11DeviceContext* c)
             FaroPendClear();
             g_faroPend = true; memcpy(g_faroPendCam, cam, sizeof(cam));
             if (rd && !g_noFaroDss) { g_faroPendDss = rd; rd->AddRef(); g_faroPendRef = rref; }
+            g_faroPendHasVp = hasFVp; if (hasFVp) g_faroPendVp = fVp;
+            g_faroPendHasSc = hasFSc; if (hasFSc) g_faroPendSc = fSc;
+            g_faroPendWhole = g_faroCamKind == 1;
         }
-        bool other = OtherTarget();   // voce 323
-        if (other) { g_otherTargetSkip++; if (g_faroPend) FaroPendClear(); }
-        bool ok = (hoverSkip || other) ? false : DrawAtPresent(g_fbSwap, cam, ds, nullptr);
+        bool ok = hoverSkip ? false : DrawAtPresent(g_fbSwap, cam, ds, hasFSc ? &fSc : nullptr, g_faroCamKind == 1, -1, hasFVp ? &fVp : nullptr);
         g_faroDss = nullptr;
         if (rd) rd->Release();
         g_uiRtv = nullptr;
         st.Restore(c);
-        if (ok) { g_faroDrawn = true; g_faroDraws++; } else if (!hoverSkip && !other) g_faroFail++;
-        if (g_trRec) TrPut(ok ? " NUVOLA-AL-FARO" : other ? " NUVOLA-AL-FARO-ALTRA-IMMAGINE" : hoverSkip ? " NUVOLA-AL-FARO-SALTATA" : " NUVOLA-AL-FARO-NON-RIUSCITA");
+        if (ok) { g_faroDrawn = true; g_faroDraws++; } else if (!hoverSkip) g_faroFail++;
+        if (g_trRec) TrPut(ok ? " NUVOLA-AL-FARO" : hoverSkip ? " NUVOLA-AL-FARO-SALTATA" : " NUVOLA-AL-FARO-NON-RIUSCITA");
     }
     if (rt) rt->Release(); if (ds) ds->Release();
 }
@@ -2317,6 +2477,9 @@ static void FaroLate(ID3D11DeviceContext* c)
 {
     float cam[32]; memcpy(cam, g_faroPendCam, sizeof(cam));
     ID3D11DepthStencilState* pd = g_faroPendDss; UINT pref = g_faroPendRef; g_faroPendDss = nullptr; g_faroPend = false;
+    D3D11_VIEWPORT pvp = g_faroPendVp; bool hasPVp = g_faroPendHasVp; g_faroPendHasVp = false;
+    D3D11_RECT psc = g_faroPendSc; bool hasPSc = g_faroPendHasSc; g_faroPendHasSc = false;
+    bool pWhole = g_faroPendWhole; g_faroPendWhole = false;
     if (FaroMode() && !g_faroDrawn && !g_inOurDraw && g_shaderOn && !g_ready.empty() && g_hasRef && g_refGen == g_viewGen)
     {
         ID3D11RenderTargetView* rt = nullptr; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(1, &rt, &ds);
@@ -2327,7 +2490,7 @@ static void FaroLate(ID3D11DeviceContext* c)
             SavedState st; st.Save(c, true);
             g_uiRtv = rt; g_drawSrc = 4; g_noDepth = false;
             if (pd) { g_faroDss = pd; g_faroDssRef = pref; }
-            bool ok = DrawAtPresent(g_fbSwap, cam, ds, nullptr);
+            bool ok = DrawAtPresent(g_fbSwap, cam, ds, hasPSc ? &psc : nullptr, pWhole, -1, hasPVp ? &pvp : nullptr);
             g_faroDss = nullptr; g_uiRtv = nullptr;
             st.Restore(c);
             if (ok) { g_faroDrawn = true; g_faroDraws++; g_faroLate++; g_faroLateNow = true; } else g_faroFail++;
@@ -2347,6 +2510,42 @@ static bool BeaconSeen(ID3D11DeviceContext* c, UINT count, UINT inst, const char
     if (pts) g_bcnPts++; else g_bcnOther++;
     bool beacon = pts && count == BeaconPts && inst == 0;
     if (beacon) g_bcnEverSeen = true;
+    // voce 324 (diario della 322, 4/12: 156 immagini in sezione senza nulla selezionato): passando col mouse sopra la nuvola
+    // Revit copia la scena principale (che ha gia' la nuvola sotto i riempimenti) in un'altra immagine della stessa misura
+    // e ci disegna l'evidenziazione, faro compreso, alla fine (0 disegni dopo). Disegnare li' la nuvola la metteva sopra
+    // i riempimenti un'immagine si' e una no. Ora il faro in quell'immagine si nasconde senza disegnare la nuvola.
+    if (beacon && FaroMode() && !g_noOtherTargetSkip)
+    {
+        ID3D11RenderTargetView* rt = nullptr; c->OMGetRenderTargets(1, &rt, nullptr);
+        ID3D11Resource* sr = nullptr; if (rt) { rt->GetResource(&sr); rt->Release(); }
+        bool other = IsFlatOtherTargetRes(sr);
+        // voce 326: qualsiasi destinazione diversa dalla scena principale gia' nota in questa vista
+        bool notMain = !other && !g_noFaroOnlyMain && sr && g_mainSceneRes && g_mainSceneGen == g_viewGen && (void*)sr != g_mainSceneRes;
+        if (notMain)
+        {
+            if (g_faroNotMainLogGen != g_viewGen) { g_faroNotMainLogGen = g_viewGen; g_faroNotMainLogs = 0; }
+            if (g_ftOn && g_faroNotMainLogs < 20)
+            {
+                g_faroNotMainLogs++;
+                D3D11_RESOURCE_DIMENSION dim; sr->GetType(&dim);
+                D3D11_TEXTURE2D_DESC td = {}; if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) ((ID3D11Texture2D*)sr)->GetDesc(&td);
+                FT("X;faro_fuori_scena;misura=%ux%u;formato=%d;campioni=%u;principale=%ux%u;finestra=%d;disegni_scena=%ld;disegni_immagine=%lld",
+                   td.Width, td.Height, (int)td.Format, td.SampleDesc.Count, g_mainSceneW, g_mainSceneH, IsWindowImage(sr) ? 1 : 0, g_sceneDraws, g_drawSeq - g_imgStart);
+            }
+            g_faroNotMainSkip++; g_faroNotMainNow = true; g_bcnHidden++;
+            if (sr) sr->Release();
+            if (g_trRec) TrPut(" FARO-FUORI-SCENA-SALTATO");
+            return true;
+        }
+        if (sr) sr->Release();
+        if (other)
+        {
+            g_otherSceneRes = sr; g_otherFaroAt = g_otherDraws > 0 ? g_otherDraws - 1 : 0;
+            g_otherTargetSkip++; g_faroOtherSkipNow = true; g_bcnHidden++;
+            if (g_trRec) TrPut(" FARO-ALTRA-SALTATO");
+            return true;
+        }
+    }
     if (beacon && !g_bcnSnapOk)
     {
         ID3D11Buffer* cb[BcnSlots] = {}; c->VSGetConstantBuffers(0, BcnSlots, cb);
@@ -2654,7 +2853,13 @@ static void BeaconPresent(bool full)
     if (g_bcnPts > 0) { if (full) g_bcnFull++; else g_bcnInt++; }
     g_bcnPts = g_bcnOther = 0;
 }
-static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* pp)
+static bool g_seqAllow = false;   // voce 322: sequenze complete con lettura della profondita' solo su richiesta da Avanzate
+extern "C" __declspec(dllexport) void PdSetDiagSeq(int on)
+{
+    g_seqAllow = on != 0;
+    if (!g_seqAllow) { g_seqOn = false; g_seqLeft = 0; g_trArm = false; g_trRec = false; }
+}
+static bool FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* pp)
 {
     // voce 264: la copia della profondita' della finestra vale solo per questa immagine
     // voce 267 (diario del 23/11 19:30): con il controllo per immagine (264, 266) la copia della finestra risultava sempre
@@ -2664,16 +2869,39 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
     bool ui = g_uiRtv != nullptr;   // voce 268: chiamata prima dell'interfaccia, non dal Present
     if (!ui && g_uiDone && s == g_fbSwap)
     {   // nuvola gia' disegnata prima dell'interfaccia in questa immagine: al Present solo la fine della sequenza
-        g_uiDone = false; g_uiArm = true; g_presentNo++;
+        g_uiDone = false; g_uiArm = UiArmOk(); g_presentNo++;   // voce 324
+        g_sigDrewPts = false; g_sigRtvRes = nullptr; g_sigDsvRes = nullptr;
         TrPresent(s, g_uiFull, g_fbDsv);
-        return;
+        return true;
     }
-    struct Rearm { bool on; ~Rearm() { if (on) g_uiArm = true; } } rearm{ !ui && s == g_fbSwap };   // voce 270: l'immagine seguente
+    // voce 322: le swap chain di altre schede o pannelli (anteprime, navigatore) si scartano subito, prima di consumare
+    // la fotografia del faro, la copia della profondita' o lo stato della scena della vista attiva
+    if (!g_realDev || g_fbVp.Width < 1)
+    {
+        if (!ui && !g_fbSwap) { g_bcnSnapOk = false; BeaconDzDisarm(); g_bcnDepthOk = false; g_sideOk = false; g_bcnPts = g_bcnOther = 0; }
+        return false;
+    }
+    DXGI_SWAP_CHAIN_DESC sd = {};
+    if (FAILED(s->GetDesc(&sd))) return false;
+    if (sd.BufferDesc.Width != (UINT)g_fbVp.Width || sd.BufferDesc.Height != (UINT)g_fbVp.Height)
+    {
+        g_fbOther++; FT("P;altra_finestra=%ux%u", sd.BufferDesc.Width, sd.BufferDesc.Height);
+        if (!ui && s == g_fbSwap)
+        {
+            g_bcnSnapOk = false; BeaconDzDisarm(); g_bcnDepthOk = false; g_sideOk = false; g_bcnPts = g_bcnOther = 0;
+            g_sigDrewPts = false; g_sigRtvRes = nullptr; g_sigDsvRes = nullptr;
+            return true;
+        }
+        return false;
+    }
+    if (!g_drawnThisFrame && s != g_fbSwap) { g_fbOther++; FT("P;interrotto;salto=altra_swapchain"); return false; }
+    g_fbDrewLast = false;
+    struct EndOurPresent { bool on; ~EndOurPresent() { if (on) { g_sigDrewPts = false; g_sigRtvRes = nullptr; g_sigDsvRes = nullptr; } } } endPres{ !ui };
+    struct Rearm { bool on; ~Rearm() { if (on && UiArmOk()) g_uiArm = true; } } rearm{ !ui };   // voce 270: l'immagine seguente; voce 324
     struct OurDraw { ~OurDraw() { g_ourDraw = false; } } ourDraw; g_ourDraw = true;
     struct UiDone { bool on; ~UiDone() { if (on) { g_uiDone = true; g_uiDraws++; } } } uiDone{ ui };
-    struct WinNext { bool on; ~WinNext() { if (on) g_presentNo++; } } winNext{ !ui && (s == g_fbSwap || g_fbSwap == nullptr) };
+    struct WinNext { bool on; ~WinNext() { if (on) g_presentNo++; } } winNext{ !ui };
     if (!ui) g_presentDraws++;
-    if (s == g_fbSwap || g_fbSwap == nullptr)
     {
         ID3D11Texture2D* bb = nullptr;
         if (SUCCEEDED(s->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) && bb) { bb->GetDesc(&g_bbDesc); g_bbRes = bb; bb->Release(); }
@@ -2700,10 +2928,6 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
         if (c) { TrDepth(c, g_bcnDsv, "copia del faro"); c->Release(); }
     }
     if (ui) g_uiFull = g_drawnThisFrame; else TrPresent(s, g_drawnThisFrame, g_fbDsv);
-    if (!g_realDev || g_fbVp.Width < 1) return;
-    DXGI_SWAP_CHAIN_DESC sd = {};
-    if (FAILED(s->GetDesc(&sd))) return;
-    if (sd.BufferDesc.Width != (UINT)g_fbVp.Width || sd.BufferDesc.Height != (UINT)g_fbVp.Height) { g_fbOther++; FT("P;altra_finestra=%ux%u", sd.BufferDesc.Width, sd.BufferDesc.Height); return; }
     // voce 229: rettangolo ridisegnato in questo fotogramma (forbici al segnale, altrimenti rettangoli di Present1)
     const D3D11_RECT* sc = nullptr; D3D11_RECT dirty = {};
     // voce 230 (video del 20/11 14:26): fuori dal rettangolo Revit ricompone l'immagine dal modello senza nuvola (con la
@@ -2763,10 +2987,12 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
             if (cx) cx->Release();
         }
         if (dz && g_keepOk && !g_partial && g_hasRef && g_refGen == g_viewGen && g_meshTris > 0 && (g_seqOn || g_meshTol))
-        {   // voce 275 (diario), 276 (scarto di Revit): nelle sequenze sempre, altrimenti ogni 0,7 s o se cambia lo zoom
+        {   // voce 275 (diario), 276, 322: lo scarto di profondita' scala in modo lineare con az; si rimisura sulla scheda
+            // video solo una volta per vista (o se la scala cambia di oltre 2 volte dopo almeno 5 s), evitando i blocchi
             double Cz[16]; ColFormD(g_refRaw, Cz);
             double az = sqrt(Cz[8] * Cz[8] + Cz[9] * Cz[9] + Cz[10] * Cz[10]);
-            bool due = g_revOffGen != g_viewGen || QpcMs() - g_revOffAt > 700 || (g_revOffA > 0 && fabs(az / g_revOffA - 1) > 0.05);
+            if (g_revOffGen == g_viewGen && g_revOff > 0 && g_revOffA > 0 && az > 0) { g_revOff *= az / g_revOffA; g_revOffA = az; }
+            bool due = g_revOffGen != g_viewGen || (g_revOffMeasA > 0 && (az > 2.0 * g_revOffMeasA || az < 0.5 * g_revOffMeasA) && QpcMs() - g_revOffAt > 5000);
             if (g_seqOn || due)
             {
                 ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx);
@@ -2794,12 +3020,13 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
         // voce 259: punti trasparenti (link) sopra il modello finito, con la camera vera e la profondita' copiata
         else if (!tr && !faroHas && g_ptAlpha && g_shaderOn && !g_ready.empty() && g_hasRef && g_refGen == g_viewGen && DrawAtPresent(s, g_refRaw, dz, sc, false, 2)) drew = true;
         g_noDepth = false;
+        g_fbDrewLast = drew;
         FT("P;completo;trasparente=%d;disegnato_al_present=%d;opacita=%.2f;profondita=%s;parziale=%d;forbici=%d;blocchi=%zu;prima_interfaccia=%d",
            tr ? 1 : 0, drew ? 1 : 0, g_alpha, QpcMs() < g_depthOffUntil ? "ignorata" : (g_keptOld ? "tenuta_precedente" : (g_keepOk ? "copia" : "revit")), g_partial ? 1 : 0, sc ? 1 : 0, g_ready.size(), ui ? 1 : 0);
         g_keepThisFrame = false; g_dzArm = false; g_partial = false; g_keptOld = false;
-        return;
+        return !ui;
     }
-    if (s != g_fbSwap) { g_fbOther++; FT("P;interrotto;salto=altra_swapchain"); return; }   // voce 215: solo la finestra dell'ultimo fotogramma completo
+    if (s != g_fbSwap) return false;
     g_learn.clear(); g_lmN = 0;   // fotogramma interrotto: niente matrice vera con cui confrontare
     g_rjProj = g_rjAsp = g_rjOrtho = g_rjScale = g_rjFocus = g_rjOther = 0; g_rjKmin = 1e9f; g_rjKmax = 0; g_rjShift = 0;
     int nCandHere = g_nCand;
@@ -2831,8 +3058,8 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
         if (bcnStill) { bcn = false; g_bcnStill++; }
     }
     if (bcn) g_bcnUsed++;
-    if (bcn && !g_seqOn && (g_seqGen != g_viewGen || QpcMs() - g_seqAt > 15000))
-    {   // voce 260: da qui le prossime 12 immagini
+    if (g_seqAllow && bcn && !g_seqOn && (g_seqGen != g_viewGen || QpcMs() - g_seqAt > 15000))
+    {   // voce 260, 322: da qui le prossime 12 immagini (solo se attivo da Avanzate)
         g_seqGen = g_viewGen; g_seqAt = QpcMs(); g_seqOn = true; g_seqLeft = 12; g_trArm = true; g_trDone = false;
     }
     g_bcnZKind = "";
@@ -2845,7 +3072,7 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
     // attivo, un'immagine senza faro usa la camera precedente: se Revit ha ridisegnato il modello con una camera nuova
     // il faro c'e' (28 immagini su 29 nella prova delle 19:16).
     bool noGuess = g_bcnLocked && !bcn && !(g_flatView && !g_flatBeacon);   // voce 286: in pianta come prima del faro
-    if (noGuess && !bcnStill && g_chainGen == g_viewGen)
+    if (noGuess && !bcnStill && g_chainGen == g_viewGen && g_shaderOn && !g_ready.empty() && nCandHere > 0)
     {   // voce 279 (24/11 16:23, senza registrazione: la nuvola sfarfalla in orbita con i link, l'RCP no). Immagini senza
         // faro: la nuvola usa la camera precedente. Se in quell'immagine Revit ha disegnato qualcosa con una camera nuova
         // (per esempio solo il link) la nuvola resta indietro di un'immagine e salta. Si contano le matrici scritte da
@@ -2888,8 +3115,8 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
     float camBuf[32];
     if (camNow) { memcpy(camBuf, camNow, sizeof(camBuf)); camNow = camBuf; if (g_refGen == g_viewGen) { memcpy(g_chainRaw, camBuf, sizeof(camBuf)); g_chainGen = g_viewGen; g_chainFromBeacon = bcn; g_chainFlat = bcn && g_bcnFlatNow; } }
     g_nCand = 0; g_cmN = 0;
-    if (!g_shaderOn || g_ready.empty() || !g_fbDsv) { FT("P;interrotto;salto=%s", !g_shaderOn ? "spento" : (g_ready.empty() ? "elenco_vuoto" : "niente_profondita")); return; }
-    if (!g_hasRef || g_refGen != g_viewGen) { g_fbNoMat++; FT("P;interrotto;salto=camera_di_un'altra_vista"); return; }
+    if (!g_shaderOn || g_ready.empty() || !g_fbDsv) { FT("P;interrotto;salto=%s", !g_shaderOn ? "spento" : (g_ready.empty() ? "elenco_vuoto" : "niente_profondita")); return !ui; }
+    if (!g_hasRef || g_refGen != g_viewGen) { g_fbNoMat++; FT("P;interrotto;salto=camera_di_un'altra_vista"); return !ui; }
     // voce 212: camera del modello di questo fotogramma se trovata, altrimenti l'ultima usata
     g_drawSrc = camNow ? 2 : 3; g_noDepth = QpcMs() < g_depthOffUntil;
     // voce 248: con la camera del faro, la profondita' della stessa immagine; senza, nessuna (quella vecchia apre buchi)
@@ -2953,7 +3180,7 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
             {
                 g_thinSkip++; g_depthBias = 0;
                 FT("P;interrotto;salto=profondita_scarsa;coperto=%.0f;completo=%.0f;prima_interfaccia=%d", thinCov, g_fullCov, ui ? 1 : 0);
-                return;
+                return !ui;
             }
             g_thinGhost++; g_noDepth = true; alphaWas = g_alpha; if (g_alpha > 0.35f) g_alpha = 0.35f;
             FT("X;profondita_scarsa;coperto=%.0f;completo=%.0f;nuvola=trasparente", thinCov, g_fullCov);
@@ -2978,11 +3205,13 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
     if (FaroCovers() && !g_faroDrawn) g_faroKept++;
     bool drew = FaroCovers() ? false : DrawAtPresent(s, camNow ? camNow : g_chainRaw, dzUse, sc, bcn);   // voce 297
     g_noDepth = false; g_depthBias = 0; g_depthNoWrite = false;
+    g_fbDrewLast = drew;
     if (alphaWas >= 0 && g_alpha == 0.35f) g_alpha = alphaWas;   // voce 271 (se nel frattempo il plugin non l'ha cambiata)
     if (drew) { g_fbDrawn++; if (camNow) g_camUsed++; else g_camStale++; }
     FT("P;interrotto;disegnato=%d;camera=%s%s;collegamenti=%d;profondita=%s;forbici=%d;blocchi=%zu;matrici=%d;scarti=proiezione:%d,proporzioni:%d,assi:%d,scala:%d,fuoco:%d,altro:%d;scala_min=%.2f;scala_max=%.2f;spostamento_max=%.2f;profondita_camera=%s;finestra=%d;copie_finestra=%ld;prima_interfaccia=%d",
        drew ? 1 : 0, camNow ? (bcn ? "dal_faro" : host >= 0 ? "del_fotogramma_riconosciuta_dai_collegamenti" : "del_fotogramma") : (curBlocked ? "precedente_sua_scartata" : "precedente"), camNow && g_candLink ? "_da_collegamento" : "", g_nLinks, depthOff ? "ignorata" : (useBcnCam ? (dzUse == g_winModelDsv ? "del_modello_nella_finestra" : dzUse == g_winDsv ? "della_finestra" : "del_faro_avvicinata") : (g_keepOk ? "copia" : "revit")), sc ? 1 : 0, g_ready.size(),
        nCandHere, g_rjProj, g_rjAsp, g_rjOrtho, g_rjScale, g_rjFocus, g_rjOther, g_rjKmin < 1e8f ? g_rjKmin : 0.0f, g_rjKmax, g_rjShift, bcn ? g_bcnZKind : "-", g_winOk ? 1 : 0, g_winCopies, ui ? 1 : 0);
+    return !ui;
 }
 
 // voce 268: chiamata da ogni disegno di Revit dopo che ha lasciato il buffer di profondita' del modello nella finestra.
@@ -2990,7 +3219,7 @@ static void FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
 // nuvola, con la logica del Present (FallbackAtPresent) ma nella destinazione attuale e prima di quei disegni.
 static void BeforeUi(ID3D11DeviceContext* c)
 {
-    if (FaroCovers()) { g_uiArm = false; return; }   // voce 297, 299
+    if (FaroCovers() || !UiArmOk()) { g_uiArm = false; return; }   // voce 297, 299, 324
     // voce 270 (diario della 269): i 540-880 disegni «del modello nella finestra» con il buffer #2 visti dalla 263 erano il
     // NOSTRO disegno al Present dell'immagine prima (la sequenza registrata comincia subito dopo il Present, e il nostro
     // disegno sta dentro il Present): LASCIO mostrava nostro=1. Revit disegna la scena solo nell'immagine a parte (#4/#5) e
@@ -3060,13 +3289,14 @@ static long long NodeKey(int layer, int node) { return ((long long)layer << 32) 
 // voce 218: un blocco liberato o ricaricato non deve restare negli elenchi da disegnare. Spegnendo l'opzione dello shader
 // il plugin liberava i blocchi ma l'elenco restava quello vecchio, con i buffer gia' rilasciati: Revit si chiudeva al
 // primo disegno (segnale o Present).
+static bool g_readyDropped = false;
 static void DropSrv(ID3D11ShaderResourceView* srv)
 {
     if (!srv) return;
-    std::vector<PdItem>* lists[2] = { &g_ready, &g_build };
-    for (std::vector<PdItem>* v : lists)
-        for (size_t k = 0; k < v->size(); )
-            if ((*v)[k].srv == srv) { (*v)[k] = v->back(); v->pop_back(); } else k++;
+    for (size_t k = 0; k < g_ready.size(); )
+        if (g_ready[k].srv == srv) { g_ready[k] = g_ready.back(); g_ready.pop_back(); g_readyDropped = true; } else k++;
+    for (size_t k = 0; k < g_build.size(); )
+        if (g_build[k].srv == srv) { g_build[k] = g_build.back(); g_build.pop_back(); } else k++;
 }
 
 // Buffer di un blocco: data = count × (x, y, z float + colore RGBA 4 byte), coordinate del modello in piedi.
@@ -3121,7 +3351,9 @@ extern "C" __declspec(dllexport) void PdShaderEndFrame(int on, float maxPx, floa
     // plugin una camera ristretta al rettangolo ridisegnato, e l'elenco nuovo conteneva solo i blocchi li' dentro (es.
     // 291 blocchi contro 2882): disegnato su tutta la finestra, la nuvola restava solo attorno all'elemento. In quei
     // fotogrammi la camera non cambia, quindi si tiene l'elenco del fotogramma intero precedente.
-    if (on && g_partial && !g_ready.empty())
+    // voce 322: solo se l'elenco nuovo e' davvero ristretto (< 90%) e nessun blocco dell'elenco vecchio e' stato ricaricato
+    // o liberato (altrimenti restavano buchi nei blocchi aggiornati).
+    if (on && g_partial && !g_ready.empty() && !g_readyDropped && g_build.size() < g_ready.size() * 9 / 10)
     {
         FT("E;elenco_tenuto_nel_fotogramma_parziale;nuovo=%zu;tenuto=%zu", g_build.size(), g_ready.size());
         g_build.clear();
@@ -3130,6 +3362,7 @@ extern "C" __declspec(dllexport) void PdShaderEndFrame(int on, float maxPx, floa
     }
     g_ready.swap(g_build);
     g_build.clear();
+    g_readyDropped = false;
     if (!on) g_ready.clear();
     g_shMaxPx = maxPx; g_shScale = scale;
     g_shaderOn = on;
@@ -3138,23 +3371,37 @@ extern "C" __declspec(dllexport) void PdShaderEndFrame(int on, float maxPx, floa
 }
 static void ClearForNewView()
 {
-    g_ready.clear(); g_build.clear();
+    g_ready.clear(); g_build.clear(); g_readyDropped = false;
     g_clipOn = 0;
     g_hasRef = false; g_hasLastCap = false; g_chainGen = -1;
     g_nCand = 0; g_cmN = 0;
     g_fbSwap = nullptr; g_drawnThisFrame = false; g_keepOk = false; g_keepThisFrame = false; g_dzArm = false;
     g_partial = false; g_keepCamOk = false; g_keptOld = false;
+    g_sigDrewPts = false; g_sigRtvRes = nullptr; g_sigDsvRes = nullptr;
+    g_cropRectGen = -1; g_intZeroOcc = 0;
+    g_sceneRes = nullptr; g_sceneBound = false; g_mainSceneRes = nullptr; g_bigSceneGen = -1;
+    g_mainSceneGen = -1; g_mainSceneW = g_mainSceneH = 0; g_uiArm = false; g_uiDone = false;   // voce 324
+    g_hasPrevFaroCam = false; g_faroSameCam = false;
+    ResetFlatFrameState();
 }
 // voce 223: il plugin non disegna piu' nella vista (nuvola spenta o nascosta): niente da ridisegnare nei fotogrammi
 // senza il plugin, altrimenti restava a schermo l'ultima nuvola
-// voce 295 (25/11: «a volte resta a schermo la nuvola quando cambio file o scheda»): la libreria dimenticava l'elenco solo
-// se la vista era quella dell'ultimo disegno; con un'altra vista (altro file, altra scheda) continuava a ridisegnare la
-// nuvola di prima nelle immagini senza il plugin. Ora -1 (cambio di vista dal plugin) o una vista diversa: si dimentica
-// l'elenco e la finestra dell'ultimo fotogramma, finche' il plugin non disegna di nuovo.
+// voce 295, 322: -1 = cambio di vista attiva o nuvola spenta nella vista attiva (si dimentica tutto); un id diverso
+// dalla vista in cui stiamo disegnando viene da CanExecute su un'altra scheda aperta sullo sfondo e non deve svuotare
+// l'elenco della vista attiva.
 extern "C" __declspec(dllexport) void PdViewOff(long long viewId)
 {
-    g_ready.clear(); g_build.clear(); g_sceneRes = nullptr;
-    if (viewId == -1) { g_fbSwap = nullptr; g_drawnThisFrame = false; }
+    if (viewId != -1 && viewId != g_mView) return;
+    g_ready.clear(); g_build.clear(); g_readyDropped = false;
+    g_sceneRes = nullptr; g_sceneBound = false; ResetFlatFrameState();
+    g_sigDrewPts = false; g_sigRtvRes = nullptr; g_sigDsvRes = nullptr;
+    g_mainSceneRes = nullptr; g_mainSceneGen = -1; g_mainSceneW = g_mainSceneH = 0;   // voce 324
+    if (viewId == -1) { g_fbSwap = nullptr; g_drawnThisFrame = false; g_uiArm = false; g_uiDone = false; }
+}
+// voce 323: all'attivazione di una vista, dimentica quella precedente solo se non stiamo gia' disegnando questa vista
+extern "C" __declspec(dllexport) void PdViewActivated(long long viewId)
+{
+    if (viewId < 0 || viewId != g_mView) PdViewOff(-1);
 }
 
 extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
@@ -3165,9 +3412,9 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         g_fbNormal, g_fbAlpha, g_alpha, g_keepCopies, g_fbDrawn, g_camUsed, g_camStale, g_fbAgree, g_fbCompared, g_camRejected, g_fbNoMat, g_fbRejected, g_fbOther, g_capWrites, g_learnInfo[0] ? g_learnInfo : "camera del modello: ricerca non ancora fatta", g_shErr[0] ? "; errore: " : "", g_shErr);
     {
         size_t L = strlen(msg);
-        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; fotogrammi parziali (mouse/selezione): rettangolo al segnale %ld, rettangoli di Present1 %ld, forbici al Present %ld, copia della profondita' tenuta %ld volte; ultimo rettangolo %ldx%ld in %ld,%ld; forbici con la camera cambiata (riquadro della vista, fotogramma completo) %ld; parziali disegnati con la profondita' intera di prima %ld; pianta/sezione: immagini intermedie con la nuvola prima dei riempimenti %ld (posizione imparata %ld volte); nuvola disegnata al posto del faro %ld (non riuscita %ld; immagini con la scena tenuta da Revit, nuvola gia' dentro %ld; visibile %ld, coperta dalla profondita' %ld; con lo stato di profondita' di Revit %ld: %s; scena ridisegnata senza faro: con le forbici %ld, intera %ld; trasparenti non ridisegnati al Present perche' gia' al faro %ld; camera al faro: di questa immagine %ld, dell'immagine prima %ld; passaggio del mouse: ripiego evitato %ld, scena rimessa dopo la nuvola %ld, poi altri disegni nella scena %ld, copia non creata %ld, nuvola non disegnata al faro %ld; ricerche della matrice in piu' dopo il cambio di vista %ld; segnali con un altro buffer saltati %ld)",
-            g_partMarker, g_partDirty, g_partScPresent, g_partKeepSkip, (long)(g_partLast.right - g_partLast.left), (long)(g_partLast.bottom - g_partLast.top), (long)g_partLast.left, (long)g_partLast.top, g_cropFrames, g_partialKeepDraws, g_postDraws, g_postLearn, g_faroDraws, g_faroFail, g_faroKept, g_faroVis, g_faroHid, g_faroDssUsed, g_faroDssInfo, g_scenePartNoFaro, g_sceneFullNoFaro, g_faroAlphaSkip, g_faroCamOwn, g_faroCamPrev, g_hoverSkip, g_bakRestores, g_bakLate, g_bakFail, g_hoverFaroSkip, g_fastRetries, g_wSkipped);
-        g_partMarker = g_partDirty = g_partScPresent = g_partKeepSkip = 0; g_cropFrames = 0; g_partialKeepDraws = 0; g_postDraws = 0; g_postLearn = 0; g_faroDraws = 0; g_faroFail = 0; g_faroVis = g_faroHid = g_faroDssUsed = 0; g_faroKept = 0; g_scenePartNoFaro = g_sceneFullNoFaro = 0; g_faroAlphaSkip = 0; g_faroCamOwn = g_faroCamPrev = 0; g_hoverSkip = g_bakRestores = g_bakLate = g_bakFail = 0; g_hoverFaroSkip = 0; g_fastRetries = 0; g_wSkipped = 0;
+        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; fotogrammi parziali (mouse/selezione): rettangolo al segnale %ld, rettangoli di Present1 %ld, forbici al Present %ld, copia della profondita' tenuta %ld volte; ultimo rettangolo %ldx%ld in %ld,%ld; forbici con la camera cambiata (riquadro della vista, fotogramma completo) %ld; parziali disegnati con la profondita' intera di prima %ld; pianta/sezione: immagini intermedie con la nuvola prima dei riempimenti %ld (posizione imparata %ld volte); nuvola disegnata al posto del faro %ld (non riuscita %ld; immagini con la scena tenuta da Revit, nuvola gia' dentro %ld; visibile %ld, coperta dalla profondita' %ld; con lo stato di profondita' di Revit %ld: %s; scena ridisegnata senza faro: con le forbici %ld, intera %ld; trasparenti non ridisegnati al Present perche' gia' al faro %ld; camera al faro: di questa immagine %ld, dell'immagine prima %ld; passaggio del mouse: ripiego evitato %ld, scena rimessa dopo la nuvola %ld, poi altri disegni nella scena %ld, copia non creata %ld, nuvola non disegnata al faro %ld, faro su altra destinazione saltato %ld, faro fuori dalla scena principale saltato %ld; ricerche della matrice in piu' dopo il cambio di vista %ld; segnali con un altro buffer saltati %ld; doppi segnali saltati %ld)",
+            g_partMarker, g_partDirty, g_partScPresent, g_partKeepSkip, (long)(g_partLast.right - g_partLast.left), (long)(g_partLast.bottom - g_partLast.top), (long)g_partLast.left, (long)g_partLast.top, g_cropFrames, g_partialKeepDraws, g_postDraws, g_postLearn, g_faroDraws, g_faroFail, g_faroKept, g_faroVis, g_faroHid, g_faroDssUsed, g_faroDssInfo, g_scenePartNoFaro, g_sceneFullNoFaro, g_faroAlphaSkip, g_faroCamOwn, g_faroCamPrev, g_hoverSkip, g_bakRestores, g_bakLate, g_bakFail, g_hoverFaroSkip, g_otherTargetSkip, g_faroNotMainSkip, g_fastRetries, g_wSkipped, g_dupSigSkipped);
+        g_partMarker = g_partDirty = g_partScPresent = g_partKeepSkip = 0; g_cropFrames = 0; g_partialKeepDraws = 0; g_postDraws = 0; g_postLearn = 0; g_faroDraws = 0; g_faroFail = 0; g_faroVis = g_faroHid = g_faroDssUsed = 0; g_faroKept = 0; g_scenePartNoFaro = g_sceneFullNoFaro = 0; g_faroAlphaSkip = 0; g_faroCamOwn = g_faroCamPrev = 0; g_hoverSkip = g_bakRestores = g_bakLate = g_bakFail = 0; g_hoverFaroSkip = 0; g_otherTargetSkip = 0; g_faroNotMainSkip = 0; g_fastRetries = 0; g_wSkipped = 0; g_dupSigSkipped = 0;
         {   // voce 306
             double tot = 0; for (int k = 0; k < 6; k++) tot += HkMs(g_hkT[k]);
             size_t L2 = strlen(msg);
@@ -3205,10 +3452,6 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         _snprintf_s(msg + L, cap - L, _TRUNCATE, "; matrice nuova controllata a ogni segnale (voce 321): %s, posizioni scartate %ld",
             g_noFreshCheck ? "spento" : "acceso", g_freshFail);
         g_freshFail = 0;
-        L = strlen(msg);
-        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; pianta/sezione, immagini fuori dalla scena principale (voce 323): %s, faro saltato %ld",
-            g_noOtherTarget ? "spento" : "acceso", g_otherTargetSkip);
-        g_otherTargetSkip = 0;
         g_bcnFull = g_bcnInt = 0; g_bcnHidden = 0; g_bcnAgree = g_bcnCompared = g_bcnUsed = 0; g_bcnDepthCopies = g_bcnDepthMissing = g_bcnStill = 0; g_bcnZFound = g_bcnZEst = g_bcnZNone = g_bcnZRej = 0; g_bcnZFlat = 0;
     }
     if (g_trDone && g_trBuf[0])
@@ -3295,6 +3538,9 @@ extern "C" __declspec(dllexport) int PdShutdown()
     g_nodes.clear(); g_shBytes = 0;
     if (g_rpSrv) { g_rpSrv->Release(); g_rpSrv = nullptr; }   // voce 314
     if (g_rpTex) { g_rpTex->Release(); g_rpTex = nullptr; }
+    if (g_chkStg) { g_chkStg->Release(); g_chkStg = nullptr; g_chkStgW = 0; }   // voce 322
+    if (g_dgStg) { g_dgStg->Release(); g_dgStg = nullptr; }
+    FaroPendClear();
     g_rpOk = false;
     g_hooked = false;
     return n;
@@ -3367,6 +3613,15 @@ static void SceneSegEnd(ID3D11DeviceContext* c)
 // voce 300: disegno di Revit nella texture della scena (sostituisce il solo g_sceneDrawn = true della 299)
 static void SceneHit(ID3D11DeviceContext* c)
 {
+    if (g_otherBound && !g_inOurDraw)
+    {   // voce 324: disegni di Revit nell'altra immagine (passaggio del mouse), contati a parte
+        if (g_otherDraws++ != 0) return;
+        g_otherFirst = g_drawSeq - g_imgStart; g_otherScOn = 0; g_otherSc = D3D11_RECT{};
+        ID3D11RasterizerState* rs = nullptr; c->RSGetState(&rs);
+        if (rs) { D3D11_RASTERIZER_DESC rd; rs->GetDesc(&rd); g_otherScOn = rd.ScissorEnable ? 1 : 0; rs->Release(); }
+        UINT n = 1; c->RSGetScissorRects(&n, &g_otherSc); if (n == 0) g_otherSc = D3D11_RECT{};
+        return;
+    }
     if (!g_sceneBound || g_inOurDraw) return;
     g_sceneDrawn = true;
     if (g_faroPend && g_sceneFaroAt >= 0 && g_sceneDraws - g_sceneFaroAt >= FaroLateDraws) FaroLate(c);   // voce 315
@@ -3384,7 +3639,7 @@ static ID3D11Texture2D* g_colStg[2] = {}; static int g_colK = 0; static bool g_c
 static void SceneColor(ID3D11DeviceContext* cx)
 {
     _snprintf_s(g_colPrev, sizeof(g_colPrev), _TRUNCATE, "-");
-    if (!cx || !g_sceneRes) return;
+    if (!cx) return;
     int pk = g_colK ^ 1;
     if (g_colPend[pk] && g_colStg[pk])
     {
@@ -3399,7 +3654,10 @@ static void SceneColor(ID3D11DeviceContext* cx)
         else _snprintf_s(g_colPrev, sizeof(g_colPrev), _TRUNCATE, "non_pronto");
         g_colPend[pk] = false;
     }
-    ID3D11Resource* r = (ID3D11Resource*)g_sceneRes; D3D11_RESOURCE_DIMENSION dim; r->GetType(&dim);
+    // voce 324: se in questa immagine Revit ha disegnato solo nell'altra immagine (passaggio del mouse), si legge quella
+    ID3D11Resource* r = g_sceneDraws > 0 ? (ID3D11Resource*)g_sceneRes : ((g_otherDraws > 0 || g_faroOtherSkipNow) ? (ID3D11Resource*)g_otherSceneRes : (ID3D11Resource*)g_sceneRes);
+    if (!r) return;
+    D3D11_RESOURCE_DIMENSION dim; r->GetType(&dim);
     if (dim != D3D11_RESOURCE_DIMENSION_TEXTURE2D) return;
     D3D11_TEXTURE2D_DESC sd = {}; ((ID3D11Texture2D*)r)->GetDesc(&sd);
     if (sd.SampleDesc.Count != 1 || sd.Width < 64 || sd.Height < 64) return;
@@ -3417,28 +3675,104 @@ static void SceneColor(ID3D11DeviceContext* cx)
     cx->CopySubresourceRegion(g_colStg[g_colK], 0, 0, 0, 0, r, 0, &box);
     g_colPend[g_colK] = true; g_colK ^= 1;
 }
+// voce 325 (diagnostica, 324 ancora «sopra e sotto» senza selezione; il colore della 304 si legge nella scena, non in
+// quello che si vede): (a) colore medio del riquadro 64x64 al centro dell'immagine della finestra appena prima del
+// Present (quello che l'utente vede), letto un'immagine dopo; (b) da quali texture Revit copia nella finestra: per ogni
+// disegno di Revit nella finestra si guardano le texture lette dal pixel shader (principale, altra della stessa misura,
+// altre della stessa misura mai viste come scena, piu' piccole).
+static ID3D11Texture2D* g_wcStg[2] = {}; static int g_wcK = 0; static bool g_wcPend[2] = {}, g_wcBgr[2] = {}; static char g_wcPrev[48] = "-";
+static int g_winSrcMask = 0; static long g_winSrcDraws = 0; static void* g_winSrcUnk[4] = {}; static int g_winSrcUnkN = 0;
+static void WinSrvNote(ID3D11DeviceContext* c)
+{
+    if (!g_ftOn || !FaroMode() || !g_curWin || g_inOurDraw || !c) return;
+    ID3D11ShaderResourceView* v[4] = {}; c->PSGetShaderResources(0, 4, v);
+    bool any = false;
+    for (int k = 0; k < 4; k++)
+    {
+        if (!v[k]) continue;
+        ID3D11Resource* r = nullptr; v[k]->GetResource(&r); v[k]->Release();
+        if (!r) continue;
+        any = true;
+        if ((void*)r == g_mainSceneRes) g_winSrcMask |= 1;
+        else if ((void*)r == g_sceneRes) g_winSrcMask |= 16;
+        else if (IsFlatOtherTargetRes(r)) { g_winSrcMask |= 2; int j = 0; for (; j < g_winSrcUnkN; j++) if (g_winSrcUnk[j] == (void*)r) break; if (j == g_winSrcUnkN && g_winSrcUnkN < 4) g_winSrcUnk[g_winSrcUnkN++] = r; }
+        else g_winSrcMask |= 8;
+        r->Release();
+    }
+    if (any) g_winSrcDraws++;
+}
+static void WinColor(IDXGISwapChain* s)
+{
+    _snprintf_s(g_wcPrev, sizeof(g_wcPrev), _TRUNCATE, "-");
+    if (!g_ftOn || !FaroMode() || !s || !g_realDev) return;
+    ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx);
+    if (!cx) return;
+    int pk = g_wcK ^ 1;
+    if (g_wcPend[pk] && g_wcStg[pk])
+    {
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (SUCCEEDED(cx->Map(g_wcStg[pk], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)))
+        {
+            double sr = 0, sg = 0, sb = 0;
+            for (int y = 0; y < 64; y++) { const unsigned char* row = (const unsigned char*)m.pData + y * m.RowPitch; for (int x = 0; x < 64; x++) { sr += row[x * 4]; sg += row[x * 4 + 1]; sb += row[x * 4 + 2]; } }
+            cx->Unmap(g_wcStg[pk], 0);
+            if (g_wcBgr[pk]) { double t = sr; sr = sb; sb = t; }   // BGRA: rosso e blu scambiati
+            _snprintf_s(g_wcPrev, sizeof(g_wcPrev), _TRUNCATE, "%.1f,%.1f,%.1f", sr / 4096, sg / 4096, sb / 4096);
+        }
+        else _snprintf_s(g_wcPrev, sizeof(g_wcPrev), _TRUNCATE, "non_pronto");
+        g_wcPend[pk] = false;
+    }
+    ID3D11Texture2D* bb = nullptr;
+    if (SUCCEEDED(s->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) && bb)
+    {
+        D3D11_TEXTURE2D_DESC sd = {}; bb->GetDesc(&sd);
+        bool ok = sd.SampleDesc.Count == 1 && sd.Width >= 64 && sd.Height >= 64 && (((int)sd.Format >= 27 && (int)sd.Format <= 32) || ((int)sd.Format >= 87 && (int)sd.Format <= 93));   // solo RGBA/BGRA a 8 bit
+        if (ok && g_wcStg[g_wcK]) { D3D11_TEXTURE2D_DESC cd = {}; g_wcStg[g_wcK]->GetDesc(&cd); if (cd.Format != sd.Format) { g_wcStg[g_wcK]->Release(); g_wcStg[g_wcK] = nullptr; } }
+        if (ok && !g_wcStg[g_wcK])
+        {
+            D3D11_TEXTURE2D_DESC nd = {}; nd.Width = 64; nd.Height = 64; nd.MipLevels = 1; nd.ArraySize = 1; nd.Format = sd.Format; nd.SampleDesc.Count = 1;
+            nd.Usage = D3D11_USAGE_STAGING; nd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(g_realDev->CreateTexture2D(&nd, nullptr, &g_wcStg[g_wcK]))) g_wcStg[g_wcK] = nullptr;
+        }
+        if (ok && g_wcStg[g_wcK])
+        {
+            D3D11_BOX box = { sd.Width / 2 - 32, sd.Height / 2 - 32, 0, sd.Width / 2 + 32, sd.Height / 2 + 32, 1 };
+            cx->CopySubresourceRegion(g_wcStg[g_wcK], 0, 0, 0, 0, bb, 0, &box);
+            g_wcBgr[g_wcK] = (int)sd.Format >= 87; g_wcPend[g_wcK] = true; g_wcK ^= 1;
+        }
+        bb->Release();
+    }
+    cx->Release();
+}
 static void SceneImageLog()
 {
     if (FaroMode() && g_shaderOn)
     {
-        if (g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneColor(cx); if (cx) cx->Release(); }   // voce 304
+        if (g_ftOn && g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneColor(cx); if (cx) cx->Release(); }   // voce 304, 322
         if (g_bakArm && g_realDev) { ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneSegEnd(cx); if (cx) cx->Release(); }   // voce 303
-        if (!g_faroDrawn && HoverImage() && g_sceneDrawn) g_hoverSkip++;
-        if (g_sceneDraws >= HoverSceneMax) { g_bigSceneGen = g_viewGen; if (g_sceneFaroAt >= 0 || !g_mainSceneRes) g_mainSceneRes = g_sceneRes; }   // voce 323: la scena principale e' quella dei ridisegni interi col faro
+        if (!g_faroDrawn && !g_fbDrewLast && HoverNoFaro()) g_hoverSkip++;
+        // voce 324: la scena principale la decide solo il segnale (ShaderDraw); qui con 158 disegni nell'altra immagine
+        // (passaggio del mouse in sezione) diventava principale l'altra
+        if (g_sceneDraws >= HoverSceneMax) g_bigSceneGen = g_viewGen;
+        bool onlyOther = g_sceneDraws == 0 && (g_otherDraws > 0 || g_faroOtherSkipNow);
         if (g_faroPend) g_faroPendDrop++;   // voce 315: scena finita poco dopo il faro, passaggio del mouse
-        const char* how = g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : (g_sceneFaroAt >= 0 && OtherTarget()) ? "altra_immagine_faro_saltato" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverImage() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
+        const char* how = g_faroNotMainNow ? "fuori_scena_faro_saltato" : (onlyOther && g_faroOtherSkipNow) ? "altra_destinazione_faro_saltato" : g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : g_fbDrewLast ? "ripiego_sopra_tutto" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverNoFaro() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
         if (!g_faroDrawn && g_sceneDraws > 0) { if (g_sceneScOn) g_scenePartNoFaro++; else g_sceneFullNoFaro++; }
-        FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s",
-           how, g_sceneDraws, g_sceneFirst, g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente", g_sceneScOn, (long)g_sceneSc.left, (long)g_sceneSc.top, (long)g_sceneSc.right, (long)g_sceneSc.bottom, g_drawSeq - g_imgStart, g_colPrev,
-           g_sceneDraws == 0 ? "nessuna" : !g_mainSceneRes ? "ignota" : g_sceneRes == g_mainSceneRes ? "principale" : "altra");
+        FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s;colore_centro_finestra_prima=%s;finestra_da=%s%s%s%s%s;disegni_finestra_con_texture=%ld;altre_stessa_misura=%d",
+           how, onlyOther ? g_otherDraws : g_sceneDraws, onlyOther ? g_otherFirst : g_sceneFirst, onlyOther ? g_otherFaroAt : g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente",
+           onlyOther ? g_otherScOn : g_sceneScOn, (long)(onlyOther ? g_otherSc : g_sceneSc).left, (long)(onlyOther ? g_otherSc : g_sceneSc).top, (long)(onlyOther ? g_otherSc : g_sceneSc).right, (long)(onlyOther ? g_otherSc : g_sceneSc).bottom, g_drawSeq - g_imgStart, g_ftOn ? g_colPrev : "-",
+           onlyOther ? "altra" : g_sceneDraws == 0 ? "nessuna" : !g_mainSceneRes ? "ignota" : g_sceneRes == g_mainSceneRes ? "principale" : "altra",
+           g_ftOn ? g_wcPrev : "-", g_winSrcMask == 0 ? "nessuna" : "", (g_winSrcMask & 1) ? "principale+" : "", (g_winSrcMask & 16) ? "scena+" : "", (g_winSrcMask & 2) ? "altra_stessa_misura+" : "", (g_winSrcMask & 8) ? "altre+" : "", g_winSrcDraws, g_winSrcUnkN);
     }
-    g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1; g_bakArm = false; g_bakRestored = false;
+    g_winSrcMask = 0; g_winSrcDraws = 0; g_winSrcUnkN = 0;   // voce 325
+    g_otherDraws = 0; g_otherFaroAt = -1; g_otherFirst = -1; g_otherScOn = 0; g_otherSc = D3D11_RECT{}; g_faroOtherSkipNow = false; g_otherSceneRes = nullptr; g_faroNotMainNow = false;   // voce 324, 326
+    g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1; g_bakArm = false; g_bakRestored = false; g_fbDrewLast = false;
     FaroPendClear(); g_faroLateNow = false;   // voce 315
 }
-static void STDMETHODCALLTYPE HookRealDI(ID3D11DeviceContext* c, UINT a, UINT b, INT d) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, 0, "indicizzato"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDI(c, a, b, d); }
-static void STDMETHODCALLTYPE HookRealD(ID3D11DeviceContext* c, UINT a, UINT b) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } { if (BeaconSeen(c, a, 0, "semplice")) { HkAdd(0, t0); return; } } Marker(c, a); Capture(c); HkAdd(0, t0); g_realD(c, a, b); }
-static void STDMETHODCALLTYPE HookRealDII(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT e, UINT f) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "indicizzato_istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDII(c, a, b, d, e, f); }
-static void STDMETHODCALLTYPE HookRealDInst(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDInst(c, a, b, d, e); }
+static void STDMETHODCALLTYPE HookRealDI(ID3D11DeviceContext* c, UINT a, UINT b, INT d) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, 0, "indicizzato"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDI(c, a, b, d); }
+static void STDMETHODCALLTYPE HookRealD(ID3D11DeviceContext* c, UINT a, UINT b) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } { if (BeaconSeen(c, a, 0, "semplice")) { HkAdd(0, t0); return; } } Marker(c, a); Capture(c); HkAdd(0, t0); g_realD(c, a, b); }
+static void STDMETHODCALLTYPE HookRealDII(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT e, UINT f) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "indicizzato_istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDII(c, a, b, d, e, f); }
+static void STDMETHODCALLTYPE HookRealDInst(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDInst(c, a, b, d, e); }
 static void STDMETHODCALLTYPE HookRDefDI(ID3D11DeviceContext* c, UINT a, UINT b, INT d) { g_defDraws++; Marker(c, a); g_rdefDI(c, a, b, d); }
 static void STDMETHODCALLTYPE HookRDefDII(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT e, UINT f) { g_defDraws++; Marker(c, a); g_rdefDII(c, a, b, d, e, f); }
 
@@ -3455,13 +3789,13 @@ static Clear_t g_rClear = nullptr; static Copy_t g_rCopy = nullptr; static CopyR
 static Update_t g_rUpdate = nullptr; static Map_t g_rMap = nullptr; static ExecCmd_t g_rExec = nullptr;
 static Indirect_t g_rIndI = nullptr;
 static std::atomic<long> g_cClear{ 0 }, g_cCopy{ 0 }, g_cUpdate{ 0 }, g_cMap{ 0 }, g_cExec{ 0 }, g_cIndI{ 0 };
-static void STDMETHODCALLTYPE HookRClear(ID3D11DeviceContext* c, ID3D11RenderTargetView* v, const FLOAT col[4]) { g_cClear++; if (g_trRec) { TrFlush(); TrPut(" C#%d", TrView(v)); } g_rClear(c, v, col); }
+static void STDMETHODCALLTYPE HookRClear(ID3D11DeviceContext* c, ID3D11RenderTargetView* v, const FLOAT col[4]) { g_cClear++; if (g_sigDrewPts && v) { ID3D11Resource* r = nullptr; v->GetResource(&r); if (r) { if ((void*)r == g_sigRtvRes) g_sigDrewPts = false; r->Release(); } } if (g_trRec) { TrFlush(); TrPut(" C#%d", TrView(v)); } g_rClear(c, v, col); }
 static void STDMETHODCALLTYPE HookRCopy(ID3D11DeviceContext* c, ID3D11Resource* d, ID3D11Resource* s) { g_cCopy++; if (g_trRec) { TrFlush(); TrPut(" K#%d<#%d", TrId(d), TrId(s)); } g_rCopy(c, d, s); }
 static void STDMETHODCALLTYPE HookRCopyReg(ID3D11DeviceContext* c, ID3D11Resource* d, UINT a, UINT x, UINT y, UINT z, ID3D11Resource* s, UINT b, const D3D11_BOX* bx) { g_cCopy++; if (g_trRec) { TrFlush(); TrPut(" K#%d<#%d", TrId(d), TrId(s)); } g_rCopyReg(c, d, a, x, y, z, s, b, bx); }
 typedef void (STDMETHODCALLTYPE* ClearDS_t)(ID3D11DeviceContext*, ID3D11DepthStencilView*, UINT, FLOAT, UINT8);
 typedef void (STDMETHODCALLTYPE* Resolve_t)(ID3D11DeviceContext*, ID3D11Resource*, UINT, ID3D11Resource*, UINT, DXGI_FORMAT);
 static ClearDS_t g_rClearDS = nullptr; static Resolve_t g_rResolve = nullptr;
-static void STDMETHODCALLTYPE HookRClearDS(ID3D11DeviceContext* c, ID3D11DepthStencilView* v, UINT fl, FLOAT dp, UINT8 st) { if (g_trRec) { TrFlush(); TrPut(" Z#%d=%.2f", TrView(v), dp); } g_rClearDS(c, v, fl, dp, st); }
+static void STDMETHODCALLTYPE HookRClearDS(ID3D11DeviceContext* c, ID3D11DepthStencilView* v, UINT fl, FLOAT dp, UINT8 st) { if (g_sigDrewPts && v && (fl & D3D11_CLEAR_DEPTH)) { ID3D11Resource* r = nullptr; v->GetResource(&r); if (r) { if ((void*)r == g_sigDsvRes) g_sigDrewPts = false; r->Release(); } } if (g_trRec) { TrFlush(); TrPut(" Z#%d=%.2f", TrView(v), dp); } g_rClearDS(c, v, fl, dp, st); }
 static void STDMETHODCALLTYPE HookRResolve(ID3D11DeviceContext* c, ID3D11Resource* d, UINT a, ID3D11Resource* s, UINT b, DXGI_FORMAT f) { if (g_trRec) { TrFlush(); TrPut(" R#%d<#%d", TrId(d), TrId(s)); } g_rResolve(c, d, a, s, b, f); }
 static void STDMETHODCALLTYPE HookRUpdate(ID3D11DeviceContext* c, ID3D11Resource* r, UINT a, const D3D11_BOX* b, const void* d, UINT p, UINT q) { g_cUpdate++; g_rUpdate(c, r, a, b, d, p, q); }
 static HRESULT STDMETHODCALLTYPE HookRMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT a, D3D11_MAP t, UINT f, D3D11_MAPPED_SUBRESOURCE* m)
@@ -3554,7 +3888,13 @@ static void STDMETHODCALLTYPE HookROMSet(ID3D11DeviceContext* c, UINT n, ID3D11R
         bool w = false;
         if (n > 0 && r && r[0]) { ID3D11Resource* rr = nullptr; r[0]->GetResource(&rr); w = IsWindowImage(rr); if (rr) rr->Release(); }
         g_curWin = w;
-        { ID3D11Resource* sr = nullptr; if (n > 0 && r && r[0]) r[0]->GetResource(&sr); g_sceneBound = sr && sr == g_sceneRes; if (sr) sr->Release(); }   // voce 299
+        {   // voce 299; voce 324: anche l'altra immagine della stessa misura (passaggio del mouse), solo per il diario
+            ID3D11Resource* sr = nullptr; if (n > 0 && r && r[0]) r[0]->GetResource(&sr);
+            g_sceneBound = sr && sr == g_sceneRes;
+            g_otherBound = !w && sr && !g_sceneBound && FaroMode() && !g_noOtherTargetSkip && IsFlatOtherTargetRes(sr);
+            if (g_otherBound) g_otherSceneRes = sr;
+            if (sr) sr->Release();
+        }
         // voce 271: buffer di profondita' della scena (non della finestra, non nostri, grandi come la finestra)
         if (!w && d && g_bbRes)
         {
@@ -3773,8 +4113,28 @@ static void OnRealSwapChain(IDXGISwapChain* s)
     dev->Release();
 }
 
-static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* s, UINT a, UINT f) { long long t0 = HkTick(); g_presents++; OnRealSwapChain(s); if (!(f & DXGI_PRESENT_TEST)) { SceneImageLog(); FallbackAtPresent(s, nullptr); g_imgStart = g_drawSeq; g_postDone = false; g_postWant = false; g_faroDrawn = false; g_sceneDrawn = false; } HkAdd(4, t0); return g_origPresent(s, a, f); }
-static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* s, UINT a, UINT f, const DXGI_PRESENT_PARAMETERS* p) { long long t0 = HkTick(); g_presents++; OnRealSwapChain(s); if (!(f & DXGI_PRESENT_TEST)) { SceneImageLog(); FallbackAtPresent(s, p); g_imgStart = g_drawSeq; g_postDone = false; g_postWant = false; g_faroDrawn = false; g_sceneDrawn = false; } HkAdd(4, t0); return g_origPresent1(s, a, f, p); }
+static void OnPresentEnd(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* p)
+{   // voce 322, 323: prima il ripiego (mentre g_sceneDraws vale ancora!), poi il diario e l'azzeramento solo se e' la nostra finestra
+    if (FaroMode() && g_shaderOn && g_bakArm && g_realDev && (s == g_fbSwap || g_drawnThisFrame))
+    {
+        ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx); SceneSegEnd(cx); if (cx) cx->Release();
+    }
+    bool ours = FallbackAtPresent(s, p);
+    if (!ours && !g_fbSwap && s)
+    {
+        DXGI_SWAP_CHAIN_DESC sd = {};
+        if (SUCCEEDED(s->GetDesc(&sd)) && (g_fbVp.Width < 1 || (sd.BufferDesc.Width == (UINT)g_fbVp.Width && sd.BufferDesc.Height == (UINT)g_fbVp.Height)))
+            ours = true;
+    }
+    if (ours)
+    {
+        if (s && (s == g_fbSwap || g_drawnThisFrame)) WinColor(s);   // voce 325
+        SceneImageLog();
+        g_imgStart = g_drawSeq; g_postDone = false; g_postWant = false; g_faroDrawn = false; g_sceneDrawn = false;
+    }
+}
+static HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* s, UINT a, UINT f) { long long t0 = HkTick(); g_presents++; OnRealSwapChain(s); if (!(f & DXGI_PRESENT_TEST)) OnPresentEnd(s, nullptr); HkAdd(4, t0); return g_origPresent(s, a, f); }
+static HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* s, UINT a, UINT f, const DXGI_PRESENT_PARAMETERS* p) { long long t0 = HkTick(); g_presents++; OnRealSwapChain(s); if (!(f & DXGI_PRESENT_TEST)) OnPresentEnd(s, p); HkAdd(4, t0); return g_origPresent1(s, a, f, p); }
 
 static void* Patch(void** vt, int index, void* hook);
 
