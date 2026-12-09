@@ -3649,6 +3649,75 @@ static void SceneColor(ID3D11DeviceContext* cx)
     cx->CopySubresourceRegion(g_colStg[g_colK], 0, 0, 0, 0, r, 0, &box);
     g_colPend[g_colK] = true; g_colK ^= 1;
 }
+// voce 325 (diagnostica, 324 ancora «sopra e sotto» senza selezione; il colore della 304 si legge nella scena, non in
+// quello che si vede): (a) colore medio del riquadro 64x64 al centro dell'immagine della finestra appena prima del
+// Present (quello che l'utente vede), letto un'immagine dopo; (b) da quali texture Revit copia nella finestra: per ogni
+// disegno di Revit nella finestra si guardano le texture lette dal pixel shader (principale, altra della stessa misura,
+// altre della stessa misura mai viste come scena, piu' piccole).
+static ID3D11Texture2D* g_wcStg[2] = {}; static int g_wcK = 0; static bool g_wcPend[2] = {}, g_wcBgr[2] = {}; static char g_wcPrev[48] = "-";
+static int g_winSrcMask = 0; static long g_winSrcDraws = 0; static void* g_winSrcUnk[4] = {}; static int g_winSrcUnkN = 0;
+static void WinSrvNote(ID3D11DeviceContext* c)
+{
+    if (!g_ftOn || !FaroMode() || !g_curWin || g_inOurDraw || !c) return;
+    ID3D11ShaderResourceView* v[4] = {}; c->PSGetShaderResources(0, 4, v);
+    bool any = false;
+    for (int k = 0; k < 4; k++)
+    {
+        if (!v[k]) continue;
+        ID3D11Resource* r = nullptr; v[k]->GetResource(&r); v[k]->Release();
+        if (!r) continue;
+        any = true;
+        if ((void*)r == g_mainSceneRes) g_winSrcMask |= 1;
+        else if ((void*)r == g_sceneRes) g_winSrcMask |= 16;
+        else if (IsFlatOtherTargetRes(r)) { g_winSrcMask |= 2; int j = 0; for (; j < g_winSrcUnkN; j++) if (g_winSrcUnk[j] == (void*)r) break; if (j == g_winSrcUnkN && g_winSrcUnkN < 4) g_winSrcUnk[g_winSrcUnkN++] = r; }
+        else g_winSrcMask |= 8;
+        r->Release();
+    }
+    if (any) g_winSrcDraws++;
+}
+static void WinColor(IDXGISwapChain* s)
+{
+    _snprintf_s(g_wcPrev, sizeof(g_wcPrev), _TRUNCATE, "-");
+    if (!g_ftOn || !FaroMode() || !s || !g_realDev) return;
+    ID3D11DeviceContext* cx = nullptr; g_realDev->GetImmediateContext(&cx);
+    if (!cx) return;
+    int pk = g_wcK ^ 1;
+    if (g_wcPend[pk] && g_wcStg[pk])
+    {
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (SUCCEEDED(cx->Map(g_wcStg[pk], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)))
+        {
+            double sr = 0, sg = 0, sb = 0;
+            for (int y = 0; y < 64; y++) { const unsigned char* row = (const unsigned char*)m.pData + y * m.RowPitch; for (int x = 0; x < 64; x++) { sr += row[x * 4]; sg += row[x * 4 + 1]; sb += row[x * 4 + 2]; } }
+            cx->Unmap(g_wcStg[pk], 0);
+            if (g_wcBgr[pk]) { double t = sr; sr = sb; sb = t; }   // BGRA: rosso e blu scambiati
+            _snprintf_s(g_wcPrev, sizeof(g_wcPrev), _TRUNCATE, "%.1f,%.1f,%.1f", sr / 4096, sg / 4096, sb / 4096);
+        }
+        else _snprintf_s(g_wcPrev, sizeof(g_wcPrev), _TRUNCATE, "non_pronto");
+        g_wcPend[pk] = false;
+    }
+    ID3D11Texture2D* bb = nullptr;
+    if (SUCCEEDED(s->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) && bb)
+    {
+        D3D11_TEXTURE2D_DESC sd = {}; bb->GetDesc(&sd);
+        bool ok = sd.SampleDesc.Count == 1 && sd.Width >= 64 && sd.Height >= 64 && (((int)sd.Format >= 27 && (int)sd.Format <= 32) || ((int)sd.Format >= 87 && (int)sd.Format <= 93));   // solo RGBA/BGRA a 8 bit
+        if (ok && g_wcStg[g_wcK]) { D3D11_TEXTURE2D_DESC cd = {}; g_wcStg[g_wcK]->GetDesc(&cd); if (cd.Format != sd.Format) { g_wcStg[g_wcK]->Release(); g_wcStg[g_wcK] = nullptr; } }
+        if (ok && !g_wcStg[g_wcK])
+        {
+            D3D11_TEXTURE2D_DESC nd = {}; nd.Width = 64; nd.Height = 64; nd.MipLevels = 1; nd.ArraySize = 1; nd.Format = sd.Format; nd.SampleDesc.Count = 1;
+            nd.Usage = D3D11_USAGE_STAGING; nd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(g_realDev->CreateTexture2D(&nd, nullptr, &g_wcStg[g_wcK]))) g_wcStg[g_wcK] = nullptr;
+        }
+        if (ok && g_wcStg[g_wcK])
+        {
+            D3D11_BOX box = { sd.Width / 2 - 32, sd.Height / 2 - 32, 0, sd.Width / 2 + 32, sd.Height / 2 + 32, 1 };
+            cx->CopySubresourceRegion(g_wcStg[g_wcK], 0, 0, 0, 0, bb, 0, &box);
+            g_wcBgr[g_wcK] = (int)sd.Format >= 87; g_wcPend[g_wcK] = true; g_wcK ^= 1;
+        }
+        bb->Release();
+    }
+    cx->Release();
+}
 static void SceneImageLog()
 {
     if (FaroMode() && g_shaderOn)
@@ -3663,19 +3732,21 @@ static void SceneImageLog()
         if (g_faroPend) g_faroPendDrop++;   // voce 315: scena finita poco dopo il faro, passaggio del mouse
         const char* how = (onlyOther && g_faroOtherSkipNow) ? "altra_destinazione_faro_saltato" : g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : g_fbDrewLast ? "ripiego_sopra_tutto" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverNoFaro() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
         if (!g_faroDrawn && g_sceneDraws > 0) { if (g_sceneScOn) g_scenePartNoFaro++; else g_sceneFullNoFaro++; }
-        FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s",
+        FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s;colore_centro_finestra_prima=%s;finestra_da=%s%s%s%s%s;disegni_finestra_con_texture=%ld;altre_stessa_misura=%d",
            how, onlyOther ? g_otherDraws : g_sceneDraws, onlyOther ? g_otherFirst : g_sceneFirst, onlyOther ? g_otherFaroAt : g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente",
            onlyOther ? g_otherScOn : g_sceneScOn, (long)(onlyOther ? g_otherSc : g_sceneSc).left, (long)(onlyOther ? g_otherSc : g_sceneSc).top, (long)(onlyOther ? g_otherSc : g_sceneSc).right, (long)(onlyOther ? g_otherSc : g_sceneSc).bottom, g_drawSeq - g_imgStart, g_ftOn ? g_colPrev : "-",
-           onlyOther ? "altra" : g_sceneDraws == 0 ? "nessuna" : !g_mainSceneRes ? "ignota" : g_sceneRes == g_mainSceneRes ? "principale" : "altra");
+           onlyOther ? "altra" : g_sceneDraws == 0 ? "nessuna" : !g_mainSceneRes ? "ignota" : g_sceneRes == g_mainSceneRes ? "principale" : "altra",
+           g_ftOn ? g_wcPrev : "-", g_winSrcMask == 0 ? "nessuna" : "", (g_winSrcMask & 1) ? "principale+" : "", (g_winSrcMask & 16) ? "scena+" : "", (g_winSrcMask & 2) ? "altra_stessa_misura+" : "", (g_winSrcMask & 8) ? "altre+" : "", g_winSrcDraws, g_winSrcUnkN);
     }
+    g_winSrcMask = 0; g_winSrcDraws = 0; g_winSrcUnkN = 0;   // voce 325
     g_otherDraws = 0; g_otherFaroAt = -1; g_otherFirst = -1; g_otherScOn = 0; g_otherSc = D3D11_RECT{}; g_faroOtherSkipNow = false; g_otherSceneRes = nullptr;   // voce 324
     g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1; g_bakArm = false; g_bakRestored = false; g_fbDrewLast = false;
     FaroPendClear(); g_faroLateNow = false;   // voce 315
 }
-static void STDMETHODCALLTYPE HookRealDI(ID3D11DeviceContext* c, UINT a, UINT b, INT d) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, 0, "indicizzato"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDI(c, a, b, d); }
-static void STDMETHODCALLTYPE HookRealD(ID3D11DeviceContext* c, UINT a, UINT b) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } { if (BeaconSeen(c, a, 0, "semplice")) { HkAdd(0, t0); return; } } Marker(c, a); Capture(c); HkAdd(0, t0); g_realD(c, a, b); }
-static void STDMETHODCALLTYPE HookRealDII(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT e, UINT f) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "indicizzato_istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDII(c, a, b, d, e, f); }
-static void STDMETHODCALLTYPE HookRealDInst(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) { long long t0 = HkTick(); SceneHit(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDInst(c, a, b, d, e); }
+static void STDMETHODCALLTYPE HookRealDI(ID3D11DeviceContext* c, UINT a, UINT b, INT d) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, 0, "indicizzato"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDI(c, a, b, d); }
+static void STDMETHODCALLTYPE HookRealD(ID3D11DeviceContext* c, UINT a, UINT b) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } { if (BeaconSeen(c, a, 0, "semplice")) { HkAdd(0, t0); return; } } Marker(c, a); Capture(c); HkAdd(0, t0); g_realD(c, a, b); }
+static void STDMETHODCALLTYPE HookRealDII(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT e, UINT f) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "indicizzato_istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDII(c, a, b, d, e, f); }
+static void STDMETHODCALLTYPE HookRealDInst(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) { long long t0 = HkTick(); SceneHit(c); WinSrvNote(c); PostCheck(c); if (g_bakArm && g_curWin && !g_inOurDraw) SceneSegEnd(c); if (g_uiArm && g_curWin && !g_inOurDraw) BeforeUi(c); g_drawSeq++; if (g_trRec) { TrSrv(c); g_trDraws++; } BeaconSeen(c, a, b, "istanze"); Marker(c, a); Capture(c); HkAdd(0, t0); g_realDInst(c, a, b, d, e); }
 static void STDMETHODCALLTYPE HookRDefDI(ID3D11DeviceContext* c, UINT a, UINT b, INT d) { g_defDraws++; Marker(c, a); g_rdefDI(c, a, b, d); }
 static void STDMETHODCALLTYPE HookRDefDII(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT e, UINT f) { g_defDraws++; Marker(c, a); g_rdefDII(c, a, b, d, e, f); }
 
@@ -4031,6 +4102,7 @@ static void OnPresentEnd(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* p)
     }
     if (ours)
     {
+        if (s && (s == g_fbSwap || g_drawnThisFrame)) WinColor(s);   // voce 325
         SceneImageLog();
         g_imgStart = g_drawSeq; g_postDone = false; g_postWant = false; g_faroDrawn = false; g_sceneDrawn = false;
     }

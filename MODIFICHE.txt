@@ -2278,3 +2278,15 @@ Ottava tornata (28/10/2026): octree
      - Opzione in Avanzate: «In pianta e sezione: ignora il faro sulla texture di evidenziazione» (acceso; spento = 323).
      Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
 
+325) Ramo beta — diagnostica: con la 324 la nuvola in pianta/sezione passa ancora sopra e sotto senza selezione, ma
+     il diario della 324 (8/12 16:11) non lo vede: 0 ripieghi sopra tutto, 244 immagini del passaggio del mouse con la
+     scena tenuta e il colore al centro della scena fermo. Quel colore pero' si legge nella texture della scena, non in
+     quello che si vede. Nel diario (righe X;scena_immagine) si aggiungono:
+     - colore_centro_finestra_prima: colore medio del riquadro 64x64 al centro dell'immagine della finestra subito
+       prima del Present (quello che si vede), letto un'immagine dopo senza fermare la scheda video;
+     - finestra_da / disegni_finestra_con_texture / altre_stessa_misura: quali texture Revit legge mentre disegna nella
+       finestra (principale = scena del segnale, scena, altra_stessa_misura = altra texture grande come la scena,
+       altre = piu' piccole), per capire da dove arriva l'immagine col sopra e sotto.
+     Solo con il diario acceso; non cambia il disegno. Non sposta nuvola ne' modello. Vanno ricompilati plugin e
+     PdRender.dll.
+
