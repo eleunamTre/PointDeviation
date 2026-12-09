@@ -214,6 +214,14 @@ static void* g_mainSceneRes = nullptr; static long g_mainSceneGen = -1; static U
 static bool g_noOtherTargetSkip = false; static long g_otherTargetSkip = 0;
 static bool g_otherBound = false, g_faroOtherSkipNow = false;
 static void* g_otherSceneRes = nullptr;
+// voce 326 (diario e video della 325, 9/12 20:10:40, sezione senza selezione): le immagini col sopra e sotto sono quelle
+// in cui Revit non disegna nulla nella scena principale (0 disegni) ma ridisegna circa 1.400 disegni altrove e il faro
+// arriva in una destinazione che non e' la scena principale e non ha la sua misura (la 324 guardava solo la stessa
+// misura): la nuvola si disegnava li', sopra tutto (centro della finestra dopo: 95 contro 133 delle immagini con la
+// scena tenuta). Ora, se la scena principale della vista e' nota, il faro in qualsiasi altra destinazione si nasconde
+// senza disegnare la nuvola: resta quella gia' dentro la scena principale, sotto i riempimenti. Opzione: PdSetFaroOnlyMain.
+static bool g_noFaroOnlyMain = false, g_faroNotMainNow = false; static long g_faroNotMainSkip = 0; static int g_faroNotMainLogs = 0; static long g_faroNotMainLogGen = -1;
+extern "C" __declspec(dllexport) void PdSetFaroOnlyMain(int on) { g_noFaroOnlyMain = on == 0; }
 static long g_otherDraws = 0, g_otherFaroAt = -1; static long long g_otherFirst = -1;
 static int g_otherScOn = 0; static D3D11_RECT g_otherSc = {};
 extern "C" __declspec(dllexport) void PdSetFlatSkipOtherTarget(int on) { g_noOtherTargetSkip = on == 0; }
@@ -305,7 +313,7 @@ static void ResetFlatFrameState()
     g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1;
     g_bakArm = false; g_bakRestored = false; g_fbDrewLast = false;
     g_otherBound = false; g_otherSceneRes = nullptr; g_otherDraws = 0; g_otherFirst = -1; g_otherFaroAt = -1;
-    g_otherScOn = 0; g_otherSc = D3D11_RECT{}; g_faroOtherSkipNow = false;
+    g_otherScOn = 0; g_otherSc = D3D11_RECT{}; g_faroOtherSkipNow = false; g_faroNotMainNow = false;
     FaroPendClear(); g_faroLateNow = false;
 }
 // voce 304 (c): sezione lenta a comparire (5,7 s con «matrice non pronta» dopo il cambio di vista): se la prima ricerca
@@ -327,7 +335,7 @@ extern "C" __declspec(dllexport) void PdSetFlatFaroDraw(int on) { g_noFaroDraw =
 static bool FaroMode() { return g_flatView && !g_noFaroDraw; }
 static bool HoverImage() { return !g_noHoverFix && g_bigSceneGen == g_viewGen && g_sceneDrawn && g_sceneDraws > 0 && g_sceneDraws < HoverSceneMax; }   // voce 303
 static bool HoverNoFaro() { return !g_noHoverFix && !g_faroDrawn && g_sceneDrawn && g_sceneDraws > 0 && ((g_sceneScOn && !g_drawnThisFrame) || HoverImage()); }   // voce 323
-static bool FaroCovers() { return FaroMode() && (g_faroDrawn || (!g_noFaroKeep && !g_sceneDrawn) || HoverNoFaro()); }
+static bool FaroCovers() { return FaroMode() && (g_faroDrawn || g_faroNotMainNow || (!g_noFaroKeep && !g_sceneDrawn) || HoverNoFaro()); }
 static bool g_uiArm = false, g_uiDone = false;
 // voce 324 (diario della 322: all'ingresso in pianta/sezione 5 immagini col disegno prima dell'interfaccia senza scena,
 // nuvola sopra tutto): in pianta/sezione col faro la nuvola sta al faro, il disegno prima dell'interfaccia non si arma
@@ -2511,6 +2519,24 @@ static bool BeaconSeen(ID3D11DeviceContext* c, UINT count, UINT inst, const char
         ID3D11RenderTargetView* rt = nullptr; c->OMGetRenderTargets(1, &rt, nullptr);
         ID3D11Resource* sr = nullptr; if (rt) { rt->GetResource(&sr); rt->Release(); }
         bool other = IsFlatOtherTargetRes(sr);
+        // voce 326: qualsiasi destinazione diversa dalla scena principale gia' nota in questa vista
+        bool notMain = !other && !g_noFaroOnlyMain && sr && g_mainSceneRes && g_mainSceneGen == g_viewGen && (void*)sr != g_mainSceneRes;
+        if (notMain)
+        {
+            if (g_faroNotMainLogGen != g_viewGen) { g_faroNotMainLogGen = g_viewGen; g_faroNotMainLogs = 0; }
+            if (g_ftOn && g_faroNotMainLogs < 20)
+            {
+                g_faroNotMainLogs++;
+                D3D11_RESOURCE_DIMENSION dim; sr->GetType(&dim);
+                D3D11_TEXTURE2D_DESC td = {}; if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) ((ID3D11Texture2D*)sr)->GetDesc(&td);
+                FT("X;faro_fuori_scena;misura=%ux%u;formato=%d;campioni=%u;principale=%ux%u;finestra=%d;disegni_scena=%ld;disegni_immagine=%lld",
+                   td.Width, td.Height, (int)td.Format, td.SampleDesc.Count, g_mainSceneW, g_mainSceneH, IsWindowImage(sr) ? 1 : 0, g_sceneDraws, g_drawSeq - g_imgStart);
+            }
+            g_faroNotMainSkip++; g_faroNotMainNow = true; g_bcnHidden++;
+            if (sr) sr->Release();
+            if (g_trRec) TrPut(" FARO-FUORI-SCENA-SALTATO");
+            return true;
+        }
         if (sr) sr->Release();
         if (other)
         {
@@ -3386,9 +3412,9 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         g_fbNormal, g_fbAlpha, g_alpha, g_keepCopies, g_fbDrawn, g_camUsed, g_camStale, g_fbAgree, g_fbCompared, g_camRejected, g_fbNoMat, g_fbRejected, g_fbOther, g_capWrites, g_learnInfo[0] ? g_learnInfo : "camera del modello: ricerca non ancora fatta", g_shErr[0] ? "; errore: " : "", g_shErr);
     {
         size_t L = strlen(msg);
-        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; fotogrammi parziali (mouse/selezione): rettangolo al segnale %ld, rettangoli di Present1 %ld, forbici al Present %ld, copia della profondita' tenuta %ld volte; ultimo rettangolo %ldx%ld in %ld,%ld; forbici con la camera cambiata (riquadro della vista, fotogramma completo) %ld; parziali disegnati con la profondita' intera di prima %ld; pianta/sezione: immagini intermedie con la nuvola prima dei riempimenti %ld (posizione imparata %ld volte); nuvola disegnata al posto del faro %ld (non riuscita %ld; immagini con la scena tenuta da Revit, nuvola gia' dentro %ld; visibile %ld, coperta dalla profondita' %ld; con lo stato di profondita' di Revit %ld: %s; scena ridisegnata senza faro: con le forbici %ld, intera %ld; trasparenti non ridisegnati al Present perche' gia' al faro %ld; camera al faro: di questa immagine %ld, dell'immagine prima %ld; passaggio del mouse: ripiego evitato %ld, scena rimessa dopo la nuvola %ld, poi altri disegni nella scena %ld, copia non creata %ld, nuvola non disegnata al faro %ld, faro su altra destinazione saltato %ld; ricerche della matrice in piu' dopo il cambio di vista %ld; segnali con un altro buffer saltati %ld; doppi segnali saltati %ld)",
-            g_partMarker, g_partDirty, g_partScPresent, g_partKeepSkip, (long)(g_partLast.right - g_partLast.left), (long)(g_partLast.bottom - g_partLast.top), (long)g_partLast.left, (long)g_partLast.top, g_cropFrames, g_partialKeepDraws, g_postDraws, g_postLearn, g_faroDraws, g_faroFail, g_faroKept, g_faroVis, g_faroHid, g_faroDssUsed, g_faroDssInfo, g_scenePartNoFaro, g_sceneFullNoFaro, g_faroAlphaSkip, g_faroCamOwn, g_faroCamPrev, g_hoverSkip, g_bakRestores, g_bakLate, g_bakFail, g_hoverFaroSkip, g_otherTargetSkip, g_fastRetries, g_wSkipped, g_dupSigSkipped);
-        g_partMarker = g_partDirty = g_partScPresent = g_partKeepSkip = 0; g_cropFrames = 0; g_partialKeepDraws = 0; g_postDraws = 0; g_postLearn = 0; g_faroDraws = 0; g_faroFail = 0; g_faroVis = g_faroHid = g_faroDssUsed = 0; g_faroKept = 0; g_scenePartNoFaro = g_sceneFullNoFaro = 0; g_faroAlphaSkip = 0; g_faroCamOwn = g_faroCamPrev = 0; g_hoverSkip = g_bakRestores = g_bakLate = g_bakFail = 0; g_hoverFaroSkip = 0; g_otherTargetSkip = 0; g_fastRetries = 0; g_wSkipped = 0; g_dupSigSkipped = 0;
+        _snprintf_s(msg + L, cap - L, _TRUNCATE, "; fotogrammi parziali (mouse/selezione): rettangolo al segnale %ld, rettangoli di Present1 %ld, forbici al Present %ld, copia della profondita' tenuta %ld volte; ultimo rettangolo %ldx%ld in %ld,%ld; forbici con la camera cambiata (riquadro della vista, fotogramma completo) %ld; parziali disegnati con la profondita' intera di prima %ld; pianta/sezione: immagini intermedie con la nuvola prima dei riempimenti %ld (posizione imparata %ld volte); nuvola disegnata al posto del faro %ld (non riuscita %ld; immagini con la scena tenuta da Revit, nuvola gia' dentro %ld; visibile %ld, coperta dalla profondita' %ld; con lo stato di profondita' di Revit %ld: %s; scena ridisegnata senza faro: con le forbici %ld, intera %ld; trasparenti non ridisegnati al Present perche' gia' al faro %ld; camera al faro: di questa immagine %ld, dell'immagine prima %ld; passaggio del mouse: ripiego evitato %ld, scena rimessa dopo la nuvola %ld, poi altri disegni nella scena %ld, copia non creata %ld, nuvola non disegnata al faro %ld, faro su altra destinazione saltato %ld, faro fuori dalla scena principale saltato %ld; ricerche della matrice in piu' dopo il cambio di vista %ld; segnali con un altro buffer saltati %ld; doppi segnali saltati %ld)",
+            g_partMarker, g_partDirty, g_partScPresent, g_partKeepSkip, (long)(g_partLast.right - g_partLast.left), (long)(g_partLast.bottom - g_partLast.top), (long)g_partLast.left, (long)g_partLast.top, g_cropFrames, g_partialKeepDraws, g_postDraws, g_postLearn, g_faroDraws, g_faroFail, g_faroKept, g_faroVis, g_faroHid, g_faroDssUsed, g_faroDssInfo, g_scenePartNoFaro, g_sceneFullNoFaro, g_faroAlphaSkip, g_faroCamOwn, g_faroCamPrev, g_hoverSkip, g_bakRestores, g_bakLate, g_bakFail, g_hoverFaroSkip, g_otherTargetSkip, g_faroNotMainSkip, g_fastRetries, g_wSkipped, g_dupSigSkipped);
+        g_partMarker = g_partDirty = g_partScPresent = g_partKeepSkip = 0; g_cropFrames = 0; g_partialKeepDraws = 0; g_postDraws = 0; g_postLearn = 0; g_faroDraws = 0; g_faroFail = 0; g_faroVis = g_faroHid = g_faroDssUsed = 0; g_faroKept = 0; g_scenePartNoFaro = g_sceneFullNoFaro = 0; g_faroAlphaSkip = 0; g_faroCamOwn = g_faroCamPrev = 0; g_hoverSkip = g_bakRestores = g_bakLate = g_bakFail = 0; g_hoverFaroSkip = 0; g_otherTargetSkip = 0; g_faroNotMainSkip = 0; g_fastRetries = 0; g_wSkipped = 0; g_dupSigSkipped = 0;
         {   // voce 306
             double tot = 0; for (int k = 0; k < 6; k++) tot += HkMs(g_hkT[k]);
             size_t L2 = strlen(msg);
@@ -3730,7 +3756,7 @@ static void SceneImageLog()
         if (g_sceneDraws >= HoverSceneMax) g_bigSceneGen = g_viewGen;
         bool onlyOther = g_sceneDraws == 0 && (g_otherDraws > 0 || g_faroOtherSkipNow);
         if (g_faroPend) g_faroPendDrop++;   // voce 315: scena finita poco dopo il faro, passaggio del mouse
-        const char* how = (onlyOther && g_faroOtherSkipNow) ? "altra_destinazione_faro_saltato" : g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : g_fbDrewLast ? "ripiego_sopra_tutto" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverNoFaro() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
+        const char* how = g_faroNotMainNow ? "fuori_scena_faro_saltato" : (onlyOther && g_faroOtherSkipNow) ? "altra_destinazione_faro_saltato" : g_bakRestored ? "al_faro_scena_rimessa" : g_faroLateNow ? "al_faro_rimandato" : g_faroDrawn ? "al_faro" : g_fbDrewLast ? "ripiego_sopra_tutto" : (g_sceneFaroAt >= 0 && HoverImage()) ? "passaggio_mouse_faro_saltato" : HoverNoFaro() ? "passaggio_mouse_niente_ripiego" : FaroCovers() ? "scena_tenuta" : "ripiego_sopra_tutto";
         if (!g_faroDrawn && g_sceneDraws > 0) { if (g_sceneScOn) g_scenePartNoFaro++; else g_sceneFullNoFaro++; }
         FT("X;scena_immagine;nuvola=%s;disegni_scena=%ld;primo_disegno=%lld;faro_dopo_disegni_scena=%ld;faro_dopo_il_segnale=%d;camera_al_faro=%s;forbici=%d;rettangolo=%ld,%ld-%ld,%ld;disegni_immagine=%lld;colore_centro_immagine_prima=%s;destinazione=%s;colore_centro_finestra_prima=%s;finestra_da=%s%s%s%s%s;disegni_finestra_con_texture=%ld;altre_stessa_misura=%d",
            how, onlyOther ? g_otherDraws : g_sceneDraws, onlyOther ? g_otherFirst : g_sceneFirst, onlyOther ? g_otherFaroAt : g_sceneFaroAt, g_faroAfterSig, g_faroCamKind == 1 ? "dal_faro" : g_faroCamKind == 0 ? "precedente_non_riuscita" : "precedente",
@@ -3739,7 +3765,7 @@ static void SceneImageLog()
            g_ftOn ? g_wcPrev : "-", g_winSrcMask == 0 ? "nessuna" : "", (g_winSrcMask & 1) ? "principale+" : "", (g_winSrcMask & 16) ? "scena+" : "", (g_winSrcMask & 2) ? "altra_stessa_misura+" : "", (g_winSrcMask & 8) ? "altre+" : "", g_winSrcDraws, g_winSrcUnkN);
     }
     g_winSrcMask = 0; g_winSrcDraws = 0; g_winSrcUnkN = 0;   // voce 325
-    g_otherDraws = 0; g_otherFaroAt = -1; g_otherFirst = -1; g_otherScOn = 0; g_otherSc = D3D11_RECT{}; g_faroOtherSkipNow = false; g_otherSceneRes = nullptr;   // voce 324
+    g_otherDraws = 0; g_otherFaroAt = -1; g_otherFirst = -1; g_otherScOn = 0; g_otherSc = D3D11_RECT{}; g_faroOtherSkipNow = false; g_otherSceneRes = nullptr; g_faroNotMainNow = false;   // voce 324, 326
     g_sceneDraws = 0; g_sceneFaroAt = -1; g_sceneFirst = -1; g_faroAfterSig = -1; g_faroCamKind = -1; g_bakArm = false; g_bakRestored = false; g_fbDrewLast = false;
     FaroPendClear(); g_faroLateNow = false;   // voce 315
 }

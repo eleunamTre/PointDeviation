@@ -2290,3 +2290,16 @@ Ottava tornata (28/10/2026): octree
      Solo con il diario acceso; non cambia il disegno. Non sposta nuvola ne' modello. Vanno ricompilati plugin e
      PdRender.dll.
 
+326) Ramo beta — pianta e sezione, sopra e sotto al passaggio del mouse (registro, diario e video della 325, 9/12
+     20:10:40, sezione senza selezione).
+     - Il nuovo colore della finestra della 325 mostra da dove arriva: dopo le immagini con la scena tenuta (0 disegni
+       di Revit nella scena, 32 in tutto) il centro della finestra e' 133 (nuvola sotto i riempimenti); dopo le
+       immagini in cui Revit fa circa 1.400 disegni ma nessuno nella scena principale e il faro arriva lo stesso, e'
+       95 o «non pronto» (nuvola sopra tutto). Il faro li' arriva in una destinazione che non e' la scena principale e
+       non ha la sua misura, quindi la 324 (solo stessa misura) non lo saltava e la nuvola si disegnava sopra tutto.
+     - Ora, se la scena principale della vista e' gia' nota (dal segnale), il faro in qualsiasi altra destinazione si
+       nasconde senza disegnare la nuvola e senza ripiego: resta quella gia' dentro la scena principale. Diario:
+       nuvola=fuori_scena_faro_saltato e righe X;faro_fuori_scena (misura e formato della destinazione, prime 20 per
+       vista); registro: «faro fuori dalla scena principale saltato».
+     - Opzione in Avanzate: «In pianta e sezione: nuvola al faro solo nella scena principale» (acceso; spento = 325).
+     Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.

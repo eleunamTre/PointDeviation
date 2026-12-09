@@ -302,6 +302,7 @@ namespace PointDeviation
         [DataMember] public bool NoFreshMatrixCheck;   // voce 321: spento = matrice nuova controllata ai primi 10 segnali
         [DataMember] public bool NoFaroScissor;     // voce 322: spento = al faro in pianta e sezione rispetta le forbici di Revit
         [DataMember] public bool NoFlatOtherTargetSkip;   // voce 324: spento = in pianta e sezione ignora il faro sulla texture di evidenziazione
+        [DataMember] public bool NoFaroOnlyMain;   // voce 326: spento = in pianta e sezione nuvola al faro solo nella scena principale
         [DataMember] public bool DiagSequences;     // voce 322: spento = non registrare da solo le sequenze DirectX ogni 15 s
         [DataMember] public bool NoCamJumpLog;      // voce 319: spento = salti della vista scritti nel registro
         [DataMember] public bool HoverSkipOpaque;   // voci 317-318: spento = si disegna sempre al faro
@@ -377,7 +378,7 @@ namespace PointDeviation
     internal static class BuildInfo
     {
         /// <summary>Ultima voce di MODIFICHE.txt compresa in questa versione (da aggiornare a ogni voce).</summary>
-        public const int Change = 325;
+        public const int Change = 326;
 
         public static string Describe()
         {

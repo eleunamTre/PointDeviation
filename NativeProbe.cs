@@ -113,7 +113,10 @@ namespace PointDeviation
         // voce 324: in pianta e sezione ignora il faro sulla seconda texture di evidenziazione («altra»)
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetFlatSkipOtherTarget(int on);
         private static void PdSetFlatSkipOtherTarget(int on) { PdLib.Get<D_PdSetFlatSkipOtherTarget>("PdSetFlatSkipOtherTarget")(on); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetFaroOnlyMain(int on);
+        private static void PdSetFaroOnlyMain(int on) { PdLib.Get<D_PdSetFaroOnlyMain>("PdSetFaroOnlyMain")(on); }
         private static bool _v324Missing;
+        private static bool _v326Missing;
         private static bool _markerPending;
         private static string _goodSaved;
         private static int _goodTick;
@@ -433,7 +436,7 @@ namespace PointDeviation
                 }
                 _state = 0;
                 _ptAlphaMissing = _meshMissing = _meshTolMissing = _flatFixMissing = _flatFaroDepthMissing = _flatFaroKeepMissing = false;
-                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v322Missing = _v323Missing = _v324Missing = false;
+                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v322Missing = _v323Missing = _v324Missing = _v326Missing = false;
                 _flatFaroMissing = _flatPostMissing = _flatSimpleMissing = _flatMissing = false;
                 _meshSent = null; _meshAny = false; _shaderWasOn = false; _markerPending = false;
                 HybridServer.ResetNativeKeys();
@@ -553,6 +556,9 @@ namespace PointDeviation
                 if (!_v324Missing)
                     try { PdSetFlatSkipOtherTarget(AdvancedSettings.Current.NoFlatOtherTargetSkip ? 0 : 1); }
                     catch (EntryPointNotFoundException) { _v324Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFlatSkipOtherTarget: ricompilare la libreria nativa (voce 324)"); }
+                if (!_v326Missing)
+                    try { PdSetFaroOnlyMain(AdvancedSettings.Current.NoFaroOnlyMain ? 0 : 1); }
+                    catch (EntryPointNotFoundException) { _v326Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetFaroOnlyMain: ricompilare la libreria nativa (voce 326)"); }
                 GoodMatrixSave();
                 SendCamera(cam);
                 if (ShaderWanted) _markerPending = true;
