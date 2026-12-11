@@ -2307,3 +2307,18 @@ Ottava tornata (28/10/2026): octree
      Nota (unione di beta in main, 9/12): da qui main e beta coincidono. La 323 che era solo su main (immagini fuori
      dalla scena principale, PdSetOtherTargetSkip, opzione «Pianta e sezione: niente nuvola nelle immagini del
      passaggio del mouse») non e' entrata: la sostituiscono la 324 e la 326. La 323 qui sopra e' quella del ramo beta.
+
+327) {3D}: nuvola che passa sopra e sotto i muri col mouse fermo sopra il modello (video e diario dell'11/12 11:38:48,
+     change 326, vista ravvicinata su fioriere e parapetti).
+     - Il video alterna due aspetti: subito dopo ogni fotogramma completo (F;faro completo, P;completo) i muri del
+       modello coprono i punti che stanno sulla loro faccia; nei fotogrammi interrotti che seguono (P;interrotto,
+       camera precedente, profondita' copiata) la nuvola copre i muri. Nei fotogrammi completi la nuvola si disegna al
+       segnale e i muri disegnati dopo vincono; negli interrotti la nuvola si ridisegna per ultima e, con Revit che
+       scrive la sua profondita' qualche centimetro piu' lontana (voce 276), i punti sulla faccia passavano davanti.
+     - Ora nei fotogrammi interrotti, se la copia della profondita' viene da un fotogramma completo con la stessa camera
+       e gli stessi blocchi, i punti passano solo dove la profondita' copiata e' esattamente la loro (confronto «uguale»,
+       senza scrivere): la nuvola si vede solo dove si vedeva nel fotogramma completo, quindi stesso aspetto. Se camera,
+       blocchi o copia sono cambiati, come prima. Diario: profondita=copia_solo_dove_visibile; rapporto DirectX:
+       «3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo: acceso, N (non possibile M)».
+     - Opzione in Avanzate: «In 3D: nei fotogrammi interrotti la nuvola solo dove si vedeva nel fotogramma completo»
+       (acceso; spento = 326). Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.

@@ -66,6 +66,7 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _faroScissor = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _flatOtherSkip = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 324
         private readonly System.Windows.Forms.CheckBox _faroOnlyMain = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 326
+        private readonly System.Windows.Forms.CheckBox _keepEqual = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 327
         private readonly System.Windows.Forms.CheckBox _uniform = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
 
         private static readonly string[][] Levels =
@@ -313,6 +314,9 @@ namespace PointDeviation
             _faroOnlyMain.Text = L.T("In pianta e sezione: nuvola al faro solo nella scena principale");   // voce 326
             p.Controls.Add(_faroOnlyMain);
             p.Controls.Add(Note(L.T("Solo con «nuvola nello stesso punto dell'RCP». Acceso (consigliato): passando col mouse, Revit a volte ridisegna l'immagine fuori dalla scena principale (che ha già la nuvola sotto i riempimenti) e il faro arriva lì: disegnarci la nuvola la metteva sopra tutto un'immagine sì e una no. Ora in quella destinazione il faro si nasconde senza disegnare la nuvola. Non sposta né la nuvola né il modello. Spento: come la 325.")));
+            _keepEqual.Text = L.T("In 3D: nei fotogrammi interrotti la nuvola solo dove si vedeva nel fotogramma completo");   // voce 327
+            p.Controls.Add(_keepEqual);
+            p.Controls.Add(Note(L.T("Acceso (consigliato): col mouse sopra il modello Revit fa fotogrammi interrotti in cui il plugin ridisegna la nuvola sopra tutto; i punti che stanno sulla faccia di un muro lì vincevano, mentre nei fotogrammi completi vince il muro, e la nuvola passava sopra e sotto. Ora, con la stessa camera e gli stessi blocchi dell'ultimo fotogramma completo, nei fotogrammi interrotti i punti si vedono solo dove si vedevano lì. Non sposta né la nuvola né il modello. Spento: come la 326.")));
             _freshM.Text = L.T("Matrice appena trovata: controllala subito");
             p.Controls.Add(_freshM);
             p.Controls.Add(Note(L.T("Acceso (consigliato): una posizione della matrice di Revit trovata con la ricerca (non una già buona) si controlla a ognuno dei primi 10 disegni invece che ogni 30; se fallisce subito non si riprova in quella vista. Evita qualche secondo di nuvola piatta o storta all'apertura di una vista. La posizione buona si salva anche per la sessione successiva (matrice.txt nella cartella del registro; si usa se «Cambio di vista: tieni la matrice che ha già funzionato» è acceso). Non sposta né la nuvola né il modello.")));
@@ -419,6 +423,7 @@ namespace PointDeviation
             _faroScissor.Checked = !a.NoFaroScissor;
             _flatOtherSkip.Checked = !a.NoFlatOtherTargetSkip;
             _faroOnlyMain.Checked = !a.NoFaroOnlyMain;
+            _keepEqual.Checked = !a.NoKeepEqual;
             _diagSeq.Checked = a.DiagSequences;
             _probe.Checked = a.NativeProbe;
             _shader.Checked = a.NativeShader;
@@ -474,6 +479,7 @@ namespace PointDeviation
             a.NoFaroScissor = !_faroScissor.Checked;
             a.NoFlatOtherTargetSkip = !_flatOtherSkip.Checked;
             a.NoFaroOnlyMain = !_faroOnlyMain.Checked;
+            a.NoKeepEqual = !_keepEqual.Checked;
             a.DiagSequences = _diagSeq.Checked;
             a.NativeProbe = _probe.Checked;
             a.NativeShader = _shader.Checked;

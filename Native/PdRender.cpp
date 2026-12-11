@@ -741,6 +741,23 @@ static float g_alpha = 1.0f;
 static ID3D11BlendState* g_bsAlpha = nullptr;
 static ID3D11DepthStencilState* g_sdssNoWrite = nullptr;
 static ID3D11DepthStencilState* g_sdssOff = nullptr;   // voce 241: senza confronto di profondita'
+// voce 327 (video e diario dell'11/12 11:38:48, {3D} fermo col mouse sopra il modello): nei fotogrammi completi la nuvola
+// si disegna al segnale e i muri che Revit disegna dopo vincono sui punti che stanno sulla loro faccia; nei fotogrammi
+// interrotti la nuvola si ridisegnava sopra tutto con la copia della profondita' e quei punti vincevano (Revit scrive la
+// sua profondita' qualche centimetro piu' lontana, voce 276): nuvola sopra e sotto i muri a ogni passaggio del mouse.
+// Ora, se la copia viene da un fotogramma completo con la stessa camera e gli stessi blocchi, nei fotogrammi interrotti
+// i punti passano solo dove la profondita' copiata e' esattamente la loro (confronto «uguale», senza scrivere): la nuvola
+// si vede solo dove si vedeva nel fotogramma completo. Non sposta nulla; opzione PdSetKeepEqual.
+static ID3D11DepthStencilState* g_sdssEq = nullptr;
+static bool g_noKeepEqual = false, g_depthEqual = false, g_keepFull = false; static unsigned long long g_keepSig = 0;
+static long g_keepEqDraws = 0, g_keepEqNo = 0;
+extern "C" __declspec(dllexport) void PdSetKeepEqual(int on) { g_noKeepEqual = on == 0; }
+static unsigned long long ReadySig()
+{
+    unsigned long long h = 1469598103934665603ULL;
+    for (const PdItem& it : g_ready) { h = (h ^ (unsigned long long)(uintptr_t)it.srv) * 1099511628211ULL; h = (h ^ (unsigned long long)it.count) * 1099511628211ULL; }
+    return h ^ (unsigned long long)g_ready.size();
+}
 static bool Transparent() { return g_alpha < 0.999f; }
 static long long g_shBytes = 0;
 static long g_shUploads = 0, g_shDrawn = 0, g_shFrames = 0;
@@ -834,6 +851,8 @@ static bool ShaderInit(ID3D11Device* dev)
         dev->CreateDepthStencilState(&dd, &g_sdssNoWrite);
         dd.DepthEnable = FALSE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
         dev->CreateDepthStencilState(&dd, &g_sdssOff);
+        dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; dd.DepthFunc = D3D11_COMPARISON_EQUAL;   // voce 327
+        dev->CreateDepthStencilState(&dd, &g_sdssEq);
     }
     if (!g_svs || !g_sps || !g_quadIb || !g_scb || !g_sdss || !g_srs || !g_bs || !g_bsAlpha || !g_sdssNoWrite)
     { _snprintf_s(g_shErr, sizeof(g_shErr), _TRUNCATE, "creazione delle risorse dello shader dei punti non riuscita"); g_shFailed = true; return false; }
@@ -1039,7 +1058,7 @@ static void DrawPointsCore(ID3D11DeviceContext* c, ID3D11Buffer* matBuf, int off
     bool blend = tr || sel == 2;
     if (sel == 2) g_ptAlphaDraws++;
     if (g_faroDss) { c->OMSetDepthStencilState(g_faroDss, g_faroDssRef); g_faroDssUsed++; }   // voce 298: come le nuvole di Revit
-    else c->OMSetDepthStencilState(g_noDepth && g_sdssOff ? g_sdssOff : (blend || g_depthNoWrite ? g_sdssNoWrite : g_sdss), 0);
+    else c->OMSetDepthStencilState(g_noDepth && g_sdssOff ? g_sdssOff : (g_depthEqual && g_sdssEq && !blend) ? g_sdssEq : (blend || g_depthNoWrite ? g_sdssNoWrite : g_sdss), 0);   // voce 327
     c->RSSetState(g_useScissor && g_srsSc ? g_srsSc : g_srs);
     FLOAT zero[4] = { 0, 0, 0, 0 };
     c->OMSetBlendState(blend ? g_bsAlpha : g_bs, zero, 0xffffffff);
@@ -1878,7 +1897,7 @@ static void KeepDepthFrom(ID3D11DeviceContext* ctx)
         if (SUCCEEDED(g_realDev->CreateTexture2D(&nd, nullptr, &g_keepTex)) && g_keepTex)
             if (FAILED(g_realDev->CreateDepthStencilView(g_keepTex, &vd, &g_keepDsv))) { g_keepTex->Release(); g_keepTex = nullptr; g_keepDsv = nullptr; }
     }
-    if (g_keepTex && g_keepDsv && d.MipLevels == 1 && d.ArraySize == 1) { ctx->CopyResource(g_keepTex, r); g_keepOk = true; g_keepCopies++; memcpy(g_keepCam, g_refRaw, sizeof(g_keepCam)); g_keepCamOk = g_hasRef; }
+    if (g_keepTex && g_keepDsv && d.MipLevels == 1 && d.ArraySize == 1) { ctx->CopyResource(g_keepTex, r); g_keepOk = true; g_keepCopies++; memcpy(g_keepCam, g_refRaw, sizeof(g_keepCam)); g_keepCamOk = g_hasRef; g_keepFull = !g_partial; if (!g_partial) g_keepSig = ReadySig(); }
     if (!g_partial) ReprojKeep(ctx, r, d);   // voce 314: solo dai fotogrammi completi (nei parziali manca il resto)
     r->Release();
 }
@@ -3203,13 +3222,19 @@ static bool FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
         if (cx) cx->Release();
     }
     if (FaroCovers() && !g_faroDrawn) g_faroKept++;
+    bool eqUsed = false;
+    if (!g_noKeepEqual && !g_flatView && !camNow && !useBcnCam && !g_postNow && !g_noDepth && dzUse == g_keepDsv && g_keepOk && !Transparent())
+    {   // voce 327: solo dove la nuvola si vedeva nell'ultimo fotogramma completo
+        if (g_keepFull && g_keepCamOk && memcmp(g_keepCam, g_chainRaw, sizeof(g_keepCam)) == 0 && g_keepSig == ReadySig()) { g_depthEqual = true; eqUsed = true; g_keepEqDraws++; }
+        else g_keepEqNo++;
+    }
     bool drew = FaroCovers() ? false : DrawAtPresent(s, camNow ? camNow : g_chainRaw, dzUse, sc, bcn);   // voce 297
-    g_noDepth = false; g_depthBias = 0; g_depthNoWrite = false;
+    g_noDepth = false; g_depthBias = 0; g_depthNoWrite = false; g_depthEqual = false;
     g_fbDrewLast = drew;
     if (alphaWas >= 0 && g_alpha == 0.35f) g_alpha = alphaWas;   // voce 271 (se nel frattempo il plugin non l'ha cambiata)
     if (drew) { g_fbDrawn++; if (camNow) g_camUsed++; else g_camStale++; }
     FT("P;interrotto;disegnato=%d;camera=%s%s;collegamenti=%d;profondita=%s;forbici=%d;blocchi=%zu;matrici=%d;scarti=proiezione:%d,proporzioni:%d,assi:%d,scala:%d,fuoco:%d,altro:%d;scala_min=%.2f;scala_max=%.2f;spostamento_max=%.2f;profondita_camera=%s;finestra=%d;copie_finestra=%ld;prima_interfaccia=%d",
-       drew ? 1 : 0, camNow ? (bcn ? "dal_faro" : host >= 0 ? "del_fotogramma_riconosciuta_dai_collegamenti" : "del_fotogramma") : (curBlocked ? "precedente_sua_scartata" : "precedente"), camNow && g_candLink ? "_da_collegamento" : "", g_nLinks, depthOff ? "ignorata" : (useBcnCam ? (dzUse == g_winModelDsv ? "del_modello_nella_finestra" : dzUse == g_winDsv ? "della_finestra" : "del_faro_avvicinata") : (g_keepOk ? "copia" : "revit")), sc ? 1 : 0, g_ready.size(),
+       drew ? 1 : 0, camNow ? (bcn ? "dal_faro" : host >= 0 ? "del_fotogramma_riconosciuta_dai_collegamenti" : "del_fotogramma") : (curBlocked ? "precedente_sua_scartata" : "precedente"), camNow && g_candLink ? "_da_collegamento" : "", g_nLinks, depthOff ? "ignorata" : (useBcnCam ? (dzUse == g_winModelDsv ? "del_modello_nella_finestra" : dzUse == g_winDsv ? "della_finestra" : "del_faro_avvicinata") : (eqUsed ? "copia_solo_dove_visibile" : g_keepOk ? "copia" : "revit")), sc ? 1 : 0, g_ready.size(),
        nCandHere, g_rjProj, g_rjAsp, g_rjOrtho, g_rjScale, g_rjFocus, g_rjOther, g_rjKmin < 1e8f ? g_rjKmin : 0.0f, g_rjKmax, g_rjShift, bcn ? g_bcnZKind : "-", g_winOk ? 1 : 0, g_winCopies, ui ? 1 : 0);
     return !ui;
 }
@@ -3415,6 +3440,12 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         _snprintf_s(msg + L, cap - L, _TRUNCATE, "; fotogrammi parziali (mouse/selezione): rettangolo al segnale %ld, rettangoli di Present1 %ld, forbici al Present %ld, copia della profondita' tenuta %ld volte; ultimo rettangolo %ldx%ld in %ld,%ld; forbici con la camera cambiata (riquadro della vista, fotogramma completo) %ld; parziali disegnati con la profondita' intera di prima %ld; pianta/sezione: immagini intermedie con la nuvola prima dei riempimenti %ld (posizione imparata %ld volte); nuvola disegnata al posto del faro %ld (non riuscita %ld; immagini con la scena tenuta da Revit, nuvola gia' dentro %ld; visibile %ld, coperta dalla profondita' %ld; con lo stato di profondita' di Revit %ld: %s; scena ridisegnata senza faro: con le forbici %ld, intera %ld; trasparenti non ridisegnati al Present perche' gia' al faro %ld; camera al faro: di questa immagine %ld, dell'immagine prima %ld; passaggio del mouse: ripiego evitato %ld, scena rimessa dopo la nuvola %ld, poi altri disegni nella scena %ld, copia non creata %ld, nuvola non disegnata al faro %ld, faro su altra destinazione saltato %ld, faro fuori dalla scena principale saltato %ld; ricerche della matrice in piu' dopo il cambio di vista %ld; segnali con un altro buffer saltati %ld; doppi segnali saltati %ld)",
             g_partMarker, g_partDirty, g_partScPresent, g_partKeepSkip, (long)(g_partLast.right - g_partLast.left), (long)(g_partLast.bottom - g_partLast.top), (long)g_partLast.left, (long)g_partLast.top, g_cropFrames, g_partialKeepDraws, g_postDraws, g_postLearn, g_faroDraws, g_faroFail, g_faroKept, g_faroVis, g_faroHid, g_faroDssUsed, g_faroDssInfo, g_scenePartNoFaro, g_sceneFullNoFaro, g_faroAlphaSkip, g_faroCamOwn, g_faroCamPrev, g_hoverSkip, g_bakRestores, g_bakLate, g_bakFail, g_hoverFaroSkip, g_otherTargetSkip, g_faroNotMainSkip, g_fastRetries, g_wSkipped, g_dupSigSkipped);
         g_partMarker = g_partDirty = g_partScPresent = g_partKeepSkip = 0; g_cropFrames = 0; g_partialKeepDraws = 0; g_postDraws = 0; g_postLearn = 0; g_faroDraws = 0; g_faroFail = 0; g_faroVis = g_faroHid = g_faroDssUsed = 0; g_faroKept = 0; g_scenePartNoFaro = g_sceneFullNoFaro = 0; g_faroAlphaSkip = 0; g_faroCamOwn = g_faroCamPrev = 0; g_hoverSkip = g_bakRestores = g_bakLate = g_bakFail = 0; g_hoverFaroSkip = 0; g_otherTargetSkip = 0; g_faroNotMainSkip = 0; g_fastRetries = 0; g_wSkipped = 0; g_dupSigSkipped = 0;
+        {   // voce 327
+            size_t L3 = strlen(msg);
+            _snprintf_s(msg + L3, cap - L3, _TRUNCATE, "; 3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo: %s, %ld (non possibile %ld: camera, blocchi o copia diversi)",
+                g_noKeepEqual ? "spento" : "acceso", g_keepEqDraws, g_keepEqNo);
+            g_keepEqDraws = 0; g_keepEqNo = 0;
+        }
         {   // voce 306
             double tot = 0; for (int k = 0; k < 6; k++) tot += HkMs(g_hkT[k]);
             size_t L2 = strlen(msg);
