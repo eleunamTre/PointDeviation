@@ -266,33 +266,51 @@ namespace PointDeviation
             NativeProbe.ViewOff(offId);
         }
 
+        // voce 328: risposta di CanExecute per vista, scritta nel registro solo quando cambia (perche' il plugin non disegna)
+        private static readonly Dictionary<long, string> _lastAnswer = new Dictionary<long, string>();
+        private static bool Answer(View view, bool r, string why)
+        {
+            try
+            {
+                long id = view.Id.Value; string a = (r ? "si'" : "no") + " (" + why + ")"; string old;
+                if (!_lastAnswer.TryGetValue(id, out old) || old != a)
+                {
+                    _lastAnswer[id] = a;
+                    string act = ""; try { View av = view.Document != null ? view.Document.ActiveView : null; act = av == null ? "nessuna" : (av.Id == view.Id ? "questa" : "«" + av.Name + "»"); } catch { }
+                    Log.Write("Server", "«" + view.Name + "» (id " + id + "): disegno del plugin " + a + "; vista attiva " + act);
+                }
+            }
+            catch { }
+            return r;
+        }
+
         public bool CanExecute(View view)
         {
             try
             {
                 if (view is ViewSheet || view is ViewSchedule) return false;
                 // prova del disegno fatto da Revit (voce 178): il plugin non disegna
-                if (AdvancedSettings.Current.NativeDisplay) return false;
+                if (AdvancedSettings.Current.NativeDisplay) return Answer(view, false, "disegno fatto da Revit, opzione di prova");
                 // anteprime (editor tipo, famiglie): vista del progetto non aperta in nessuna finestra
-                if (!ZoomCache.IsOpen(view)) return false;
+                if (!ZoomCache.IsOpen(view)) return Answer(view, false, "vista non aperta in una finestra");
                 DocumentData d = Data(view);
                 // voce 223, 322: vista aperta in cui il plugin non disegna piu' (nuvola spenta o nascosta): se e' la vista
                 // attiva si svuota subito (-1), se e' un'altra scheda sullo sfondo la libreria non tocca la vista attiva
-                if (d == null || d.Style == null || !d.Style.Visible || d.Layers.Count == 0) { ViewOffFor(view); return false; }
+                if (d == null || d.Style == null || !d.Style.Visible || d.Layers.Count == 0) { ViewOffFor(view); return Answer(view, false, d == null ? "documento senza nuvole del plugin" : d.Style == null ? "stile mancante" : !d.Style.Visible ? "nuvole spente dal plugin" : "nessuna nuvola"); }
                 long now = Environment.TickCount;
                 if (now - _lastVisLog > 10000)
                 {
                     _lastVisLog = now;
                     foreach (CloudLayer l in d.Layers) Log.Debug("Visibilità", "«" + l.Name + "» in «" + view.Name + "»: " + l.VisibilityDiag(view));
                 }
-                foreach (CloudLayer l in d.Layers) if (l.VisibleIn(view)) return true;
+                foreach (CloudLayer l in d.Layers) if (l.VisibleIn(view)) return Answer(view, true, "nuvola visibile");
                 if (now - _lastHidLog > 10000)
                 {
                     _lastHidLog = now;
                     foreach (CloudLayer l in d.Layers) Log.Debug("Visibilità", "«" + l.Name + "» non disegnata in «" + view.Name + "»: " + l.HiddenReason(view));
                 }
                 ViewOffFor(view);
-                return false;
+                return Answer(view, false, "nuvola nascosta nella vista");
             }
             catch { return false; }
         }

@@ -2322,3 +2322,12 @@ Ottava tornata (28/10/2026): octree
        «3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo: acceso, N (non possibile M)».
      - Opzione in Avanzate: «In 3D: nei fotogrammi interrotti la nuvola solo dove si vedeva nel fotogramma completo»
        (acceso; spento = 326). Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
+
+328) Registro: perche' il plugin non disegna in una vista (registro dell'11/12 12:04-12:17, change 326: dopo «Mostra»
+     la nuvola non si vedeva). Dalle 12:04:56 Revit non ha piu' chiamato il disegno del plugin (nessun segnale, nessun
+     fotogramma nostro, tutti i Present su un'altra finestra), mentre il faro di Revit c'era. Fino alle 12:15 la nuvola
+     era nascosta come elemento nelle viste usate; dopo «Mostra» il registro non dice perche' Revit non chiamasse il
+     plugin. Ora a ogni cambio della risposta di CanExecute per una vista si scrive una riga [Server]: «disegno del
+     plugin si'/no (motivo); vista attiva ...» (motivi: nuvola nascosta, nuvole spente dal plugin, vista non aperta in una
+     finestra, ...). Se dopo «Mostra» non compare nessuna riga [Server] per la vista, Revit non sta chiedendo il disegno.
+     Solo registro, nessun cambio di comportamento.

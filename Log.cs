@@ -379,7 +379,7 @@ namespace PointDeviation
     internal static class BuildInfo
     {
         /// <summary>Ultima voce di MODIFICHE.txt compresa in questa versione (da aggiornare a ogni voce).</summary>
-        public const int Change = 327;
+        public const int Change = 328;
 
         public static string Describe()
         {
