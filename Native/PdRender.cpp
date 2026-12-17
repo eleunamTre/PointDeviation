@@ -751,7 +751,16 @@ static ID3D11DepthStencilState* g_sdssOff = nullptr;   // voce 241: senza confro
 static ID3D11DepthStencilState* g_sdssEq = nullptr;
 static bool g_noKeepEqual = false, g_depthEqual = false, g_keepFull = false; static unsigned long long g_keepSig = 0;
 static long g_keepEqDraws = 0, g_keepEqNo = 0;
+// voce 329 (registro del 17/12 12:03-12:07, change 328): in alcune viste il confronto «uguale» della 327 da' 0 pixel (154
+// fotogrammi interrotti su 434): nessun punto ha la profondita' esatta della copia. Lo 0 faceva scattare la vecchia
+// sicurezza «profondita' che copre tutto» (nuvola senza profondita' per 400 ms, «ignorata»: 334 fotogrammi), cioe' la
+// nuvola sopra a tutto al passaggio del mouse. Ora uno 0 col confronto «uguale» non conta per quella sicurezza: per la
+// camera di quella copia si torna al confronto normale con la copia (come la 326) finche' la camera non cambia.
+static bool g_qEq[16] = {}; static bool g_eqFailed = false; static float g_eqBadCam[32]; static bool g_eqBadOk = false;
+static long g_eqZero = 0, g_eqBadSkip = 0;
 extern "C" __declspec(dllexport) void PdSetKeepEqual(int on) { g_noKeepEqual = on == 0; }
+static bool g_noEqZeroFix = false;
+extern "C" __declspec(dllexport) void PdSetKeepEqualZeroFix(int on) { g_noEqZeroFix = on == 0; }   // voce 329
 static unsigned long long ReadySig()
 {
     unsigned long long h = 1469598103934665603ULL;
@@ -903,7 +912,11 @@ static void GpuCollect(ID3D11DeviceContext* c)
             bool fullDraw = g_qSrc[k] == 0 || g_qSrc[k] == 1 || g_qSrc[k] == 4;
             if (fullDraw && !g_qNoDepth[k]) { g_lastFullOcc = occ; g_lastFullOccGen = g_viewGen; if (occ > 0) g_intZeroOcc = 0; }
             if (g_qSrc[k] == 4) { if (ps.CPrimitives > 2000 && occ == 0) g_faroHid++; else if (occ > 0) g_faroVis++; }   // voce 298
-            if (ps.CPrimitives > 2000 && occ == 0 && !g_qNoDepth[k] && g_qSrc[k] != 4)
+            if (g_qEq[k] && !g_noEqZeroFix && ps.CPrimitives > 2000 && occ == 0)
+            {   // voce 329: confronto «uguale» senza nessun punto uguale: non e' la profondita' che copre tutto
+                g_eqZero++; g_eqFailed = true;
+            }
+            else if (ps.CPrimitives > 2000 && occ == 0 && !g_qNoDepth[k] && g_qSrc[k] != 4)
             {   // punti nella finestra ma nessun pixel oltre la profondita': solo se nell'ultimo fotogramma completo la nuvola si vedeva
                 g_qDepthBlock++;
                 if (!fullDraw && g_lastFullOccGen == g_viewGen && g_lastFullOcc > 5000 && ++g_intZeroOcc >= 2)
@@ -970,7 +983,7 @@ static int GpuBegin(ID3D11DeviceContext* c, int sel = 0)
     c->End(g_qBeg[k]);
     if (g_qOcc[k]) c->Begin(g_qOcc[k]);
     if (g_qStat[k]) c->Begin(g_qStat[k]);
-    g_qSrc[k] = g_drawSrc; g_qSel[k] = sel; g_qNoDepth[k] = g_noDepth; g_qPts[k] = 0;
+    g_qSrc[k] = g_drawSrc; g_qSel[k] = sel; g_qNoDepth[k] = g_noDepth; g_qPts[k] = 0; g_qEq[k] = g_depthEqual && !g_noDepth;   // voce 329
     return k;
 }
 static void GpuEnd(ID3D11DeviceContext* c, int k)
@@ -3225,7 +3238,14 @@ static bool FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
     bool eqUsed = false;
     if (!g_noKeepEqual && !g_flatView && !camNow && !useBcnCam && !g_postNow && !g_noDepth && dzUse == g_keepDsv && g_keepOk && !Transparent())
     {   // voce 327: solo dove la nuvola si vedeva nell'ultimo fotogramma completo
-        if (g_keepFull && g_keepCamOk && memcmp(g_keepCam, g_chainRaw, sizeof(g_keepCam)) == 0 && g_keepSig == ReadySig()) { g_depthEqual = true; eqUsed = true; g_keepEqDraws++; }
+        if (g_eqFailed && g_keepCamOk)
+        {   // voce 329: il confronto «uguale» con questa copia ha dato 0 pixel: per questa camera si usa il confronto normale
+            g_eqFailed = false; memcpy(g_eqBadCam, g_keepCam, sizeof(g_eqBadCam)); g_eqBadOk = true;
+            if (g_ftOn) FT("E;uguale_senza_pixel;si_torna_alla_copia_normale_per_questa_camera");
+        }
+        bool eqBad = !g_noEqZeroFix && g_eqBadOk && memcmp(g_eqBadCam, g_keepCam, sizeof(g_eqBadCam)) == 0;
+        if (eqBad) g_eqBadSkip++;
+        else if (g_keepFull && g_keepCamOk && memcmp(g_keepCam, g_chainRaw, sizeof(g_keepCam)) == 0 && g_keepSig == ReadySig()) { g_depthEqual = true; eqUsed = true; g_keepEqDraws++; }
         else g_keepEqNo++;
     }
     bool drew = FaroCovers() ? false : DrawAtPresent(s, camNow ? camNow : g_chainRaw, dzUse, sc, bcn);   // voce 297
@@ -3442,9 +3462,9 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         g_partMarker = g_partDirty = g_partScPresent = g_partKeepSkip = 0; g_cropFrames = 0; g_partialKeepDraws = 0; g_postDraws = 0; g_postLearn = 0; g_faroDraws = 0; g_faroFail = 0; g_faroVis = g_faroHid = g_faroDssUsed = 0; g_faroKept = 0; g_scenePartNoFaro = g_sceneFullNoFaro = 0; g_faroAlphaSkip = 0; g_faroCamOwn = g_faroCamPrev = 0; g_hoverSkip = g_bakRestores = g_bakLate = g_bakFail = 0; g_hoverFaroSkip = 0; g_otherTargetSkip = 0; g_faroNotMainSkip = 0; g_fastRetries = 0; g_wSkipped = 0; g_dupSigSkipped = 0;
         {   // voce 327
             size_t L3 = strlen(msg);
-            _snprintf_s(msg + L3, cap - L3, _TRUNCATE, "; 3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo: %s, %ld (non possibile %ld: camera, blocchi o copia diversi)",
-                g_noKeepEqual ? "spento" : "acceso", g_keepEqDraws, g_keepEqNo);
-            g_keepEqDraws = 0; g_keepEqNo = 0;
+            _snprintf_s(msg + L3, cap - L3, _TRUNCATE, "; 3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo: %s, %ld (non possibile %ld: camera, blocchi o copia diversi; con 0 pixel %ld, poi col confronto normale %ld)",
+                g_noKeepEqual ? "spento" : "acceso", g_keepEqDraws, g_keepEqNo, g_eqZero, g_eqBadSkip);
+            g_keepEqDraws = 0; g_keepEqNo = 0; g_eqZero = 0; g_eqBadSkip = 0;
         }
         {   // voce 306
             double tot = 0; for (int k = 0; k < 6; k++) tot += HkMs(g_hkT[k]);

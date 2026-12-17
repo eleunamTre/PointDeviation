@@ -2331,3 +2331,16 @@ Ottava tornata (28/10/2026): octree
      plugin si'/no (motivo); vista attiva ...» (motivi: nuvola nascosta, nuvole spente dal plugin, vista non aperta in una
      finestra, ...). Se dopo «Mostra» non compare nessuna riga [Server] per la vista, Revit non sta chiedendo il disegno.
      Solo registro, nessun cambio di comportamento.
+
+329) {3D}: la nuvola torna sopra tutto al passaggio del mouse (registro del 17/12 dalle 12:00, change 328).
+     - Il confronto «uguale» della 327 funziona quasi sempre (interrotti con gli stessi pixel del fotogramma completo,
+       es. 188.243 contro 188.248), ma dalle 12:03 in alcune viste da' 0 pixel (154 interrotti su 434): nessun punto ha
+       esattamente la profondita' della copia. Due zeri di fila facevano scattare la vecchia sicurezza «profondita' che
+       copre tutto» (E;profondita_copre_tutto, 57 volte): nuvola senza profondita' per 400 ms (profondita=ignorata, 334
+       interrotti), cioe' sopra a tutto. Il confronto normale con la copia non ha mai dato 0.
+     - Ora uno 0 col confronto «uguale» non conta per quella sicurezza; per la camera di quella copia si torna al
+       confronto normale con la copia (come la 326) finche' la camera non cambia. Diario: E;uguale_senza_pixel; rapporto
+       DirectX: «con 0 pixel N, poi col confronto normale M».
+     - Opzione in Avanzate: «In 3D: se il confronto dei fotogrammi interrotti non trova punti, usare la copia normale
+       invece di togliere la profondita'» (acceso; spento = 328). Non sposta nuvola ne' modello. Vanno ricompilati plugin
+       e PdRender.dll.
