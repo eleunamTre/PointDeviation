@@ -684,6 +684,10 @@ namespace PointDeviation
             // voce 329
             d["In 3D: se il confronto dei fotogrammi interrotti non trova punti, usare la copia normale invece di togliere la profondità"] = "In 3D: if the interrupted-frame comparison finds no points, use the normal copy instead of dropping depth";
             d["Acceso (consigliato): in alcune viste il confronto della voce 327 non trova nessun punto; la vecchia sicurezza lo prendeva per «profondità che copre tutto» e disegnava la nuvola senza profondità, sopra tutto, al passaggio del mouse. Ora in quel caso, per quella camera, si torna al confronto normale con la profondità copiata. Non sposta né la nuvola né il modello. Spento: come la 328."] = "On (recommended): in some views the comparison of item 327 finds no point; the old safety took it for «depth covering everything» and drew the cloud without depth, above everything, on mouse hover. Now in that case, for that camera, the normal comparison with the copied depth is used. Moves neither the cloud nor the model. Off: as in 328.";
+
+            // voce 330
+            d["In 3D: tenere la copia della profondità già provata buona finché camera e blocchi non cambiano"] = "In 3D: keep the depth copy already proven good while camera and blocks do not change";
+            d["Acceso (consigliato): col mouse fermo Revit rifà fotogrammi completi la cui copia della profondità a volte è vuota; sostituendo quella buona, nei fotogrammi interrotti la nuvola passava sopra il modello. Ora una copia che ha già funzionato resta finché non muovi la vista o cambiano i blocchi della nuvola, e uno zero vale solo per la copia che l'ha dato. Non sposta né la nuvola né il modello. Spento: come la 329."] = "On (recommended): with the mouse still Revit redraws complete frames whose depth copy is sometimes empty; replacing the good one, the cloud went above the model in interrupted frames. Now a copy that already worked is kept until you move the view or the cloud blocks change, and a zero applies only to the copy that gave it. Moves neither the cloud nor the model. Off: as in 329.";
         }
     }
 }

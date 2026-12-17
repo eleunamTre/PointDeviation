@@ -68,6 +68,7 @@ namespace PointDeviation
         private readonly System.Windows.Forms.CheckBox _faroOnlyMain = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 326
         private readonly System.Windows.Forms.CheckBox _keepEqual = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 327
         private readonly System.Windows.Forms.CheckBox _keepEqualZero = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 329
+        private readonly System.Windows.Forms.CheckBox _keepProven = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 330
         private readonly System.Windows.Forms.CheckBox _uniform = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
 
         private static readonly string[][] Levels =
@@ -321,6 +322,9 @@ namespace PointDeviation
             _keepEqualZero.Text = L.T("In 3D: se il confronto dei fotogrammi interrotti non trova punti, usare la copia normale invece di togliere la profondità");   // voce 329
             p.Controls.Add(_keepEqualZero);
             p.Controls.Add(Note(L.T("Acceso (consigliato): in alcune viste il confronto della voce 327 non trova nessun punto; la vecchia sicurezza lo prendeva per «profondità che copre tutto» e disegnava la nuvola senza profondità, sopra tutto, al passaggio del mouse. Ora in quel caso, per quella camera, si torna al confronto normale con la profondità copiata. Non sposta né la nuvola né il modello. Spento: come la 328.")));
+            _keepProven.Text = L.T("In 3D: tenere la copia della profondità già provata buona finché camera e blocchi non cambiano");   // voce 330
+            p.Controls.Add(_keepProven);
+            p.Controls.Add(Note(L.T("Acceso (consigliato): col mouse fermo Revit rifà fotogrammi completi la cui copia della profondità a volte è vuota; sostituendo quella buona, nei fotogrammi interrotti la nuvola passava sopra il modello. Ora una copia che ha già funzionato resta finché non muovi la vista o cambiano i blocchi della nuvola, e uno zero vale solo per la copia che l'ha dato. Non sposta né la nuvola né il modello. Spento: come la 329.")));
             _freshM.Text = L.T("Matrice appena trovata: controllala subito");
             p.Controls.Add(_freshM);
             p.Controls.Add(Note(L.T("Acceso (consigliato): una posizione della matrice di Revit trovata con la ricerca (non una già buona) si controlla a ognuno dei primi 10 disegni invece che ogni 30; se fallisce subito non si riprova in quella vista. Evita qualche secondo di nuvola piatta o storta all'apertura di una vista. La posizione buona si salva anche per la sessione successiva (matrice.txt nella cartella del registro; si usa se «Cambio di vista: tieni la matrice che ha già funzionato» è acceso). Non sposta né la nuvola né il modello.")));
@@ -429,6 +433,7 @@ namespace PointDeviation
             _faroOnlyMain.Checked = !a.NoFaroOnlyMain;
             _keepEqual.Checked = !a.NoKeepEqual;
             _keepEqualZero.Checked = !a.NoKeepEqualZeroFix;
+            _keepProven.Checked = !a.NoKeepProven;
             _diagSeq.Checked = a.DiagSequences;
             _probe.Checked = a.NativeProbe;
             _shader.Checked = a.NativeShader;
@@ -486,6 +491,7 @@ namespace PointDeviation
             a.NoFaroOnlyMain = !_faroOnlyMain.Checked;
             a.NoKeepEqual = !_keepEqual.Checked;
             a.NoKeepEqualZeroFix = !_keepEqualZero.Checked;
+            a.NoKeepProven = !_keepProven.Checked;
             a.DiagSequences = _diagSeq.Checked;
             a.NativeProbe = _probe.Checked;
             a.NativeShader = _shader.Checked;

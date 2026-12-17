@@ -2344,3 +2344,18 @@ Ottava tornata (28/10/2026): octree
      - Opzione in Avanzate: «In 3D: se il confronto dei fotogrammi interrotti non trova punti, usare la copia normale
        invece di togliere la profondita'» (acceso; spento = 328). Non sposta nuvola ne' modello. Vanno ricompilati plugin
        e PdRender.dll.
+
+330) {3D}: nuvola ancora sopra il modello al passaggio del mouse (registro del 17/12 14:27-14:30, change 329).
+     - Dopo uno 0 del confronto «uguale» la 329 tornava al confronto normale con la copia, e li' la nuvola passava
+       ovunque: 1.196.403 pixel contro i 568.012 del fotogramma completo, cioe' la copia della profondita' in quei casi e'
+       praticamente vuota. Succede col mouse fermo (stessa camera, stessi blocchi): Revit rifa' fotogrammi completi e a
+       volte la copia presa all'uscita dal buffer della scena non contiene ne' modello ne' nuvola (nei fotogrammi completi
+       3D ci sono due passate col segnale, voce 323). Sulla sessione: 48 zeri su 833 interrotti col confronto «uguale».
+     - Ora: una copia che col confronto «uguale» ha gia' dato pixel (provata) non viene sostituita nei fotogrammi completi
+       successivi finche' camera e blocchi restano gli stessi; uno 0 vale solo per la copia che l'ha dato, e con una copia
+       nuova si riprova «uguale» (la 329 lo escludeva per tutta la camera).
+     - Diagnostica: E;uguale_senza_pixel con numero della copia e se era provata; rapporto DirectX «copie provate buone N,
+       tenute invece di ricopiare M». Con «Registra nel diario le sequenze DirectX» acceso in Avanzate › Diagnostica, a
+       ogni 0 si registrano le 12 immagini successive (ordine dei disegni, pulizie, copia della profondita').
+     - Opzione in Avanzate: «In 3D: tenere la copia della profondita' gia' provata buona finche' camera e blocchi non
+       cambiano» (acceso; spento = 329). Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.

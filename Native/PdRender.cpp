@@ -758,6 +758,15 @@ static long g_keepEqDraws = 0, g_keepEqNo = 0;
 // camera di quella copia si torna al confronto normale con la copia (come la 326) finche' la camera non cambia.
 static bool g_qEq[16] = {}; static bool g_eqFailed = false; static float g_eqBadCam[32]; static bool g_eqBadOk = false;
 static long g_eqZero = 0, g_eqBadSkip = 0;
+// voce 330 (registro del 17/12 14:27-14:30, change 329): dopo uno 0 la 329 tornava al confronto normale, che li' da'
+// piu' pixel di quanti ne abbia tutto il fotogramma completo (1.196.403 contro 568.012): la copia della profondita' in
+// quei casi e' praticamente vuota (tutto «lontano») e la nuvola passa sopra il modello. Succede col mouse fermo, nei
+// fotogrammi completi che Revit rifa' per il passaggio del mouse con la stessa camera: una copia buona veniva sostituita
+// da una vuota. Ora una copia che col confronto «uguale» ha gia' dato pixel (provata) non viene sostituita finche'
+// camera e blocchi restano gli stessi; e uno 0 vale solo per quella copia (con una copia nuova si riprova «uguale»).
+static long g_keepSerial = 0, g_qKeepSer[16] = {}, g_eqBadSer = -1; static bool g_keepProven = false, g_noKeepProven = false;
+static long g_keepProvenSkip = 0, g_keepProvenSet = 0;
+extern "C" __declspec(dllexport) void PdSetKeepProven(int on) { g_noKeepProven = on == 0; }
 extern "C" __declspec(dllexport) void PdSetKeepEqual(int on) { g_noKeepEqual = on == 0; }
 static bool g_noEqZeroFix = false;
 extern "C" __declspec(dllexport) void PdSetKeepEqualZeroFix(int on) { g_noEqZeroFix = on == 0; }   // voce 329
@@ -912,9 +921,10 @@ static void GpuCollect(ID3D11DeviceContext* c)
             bool fullDraw = g_qSrc[k] == 0 || g_qSrc[k] == 1 || g_qSrc[k] == 4;
             if (fullDraw && !g_qNoDepth[k]) { g_lastFullOcc = occ; g_lastFullOccGen = g_viewGen; if (occ > 0) g_intZeroOcc = 0; }
             if (g_qSrc[k] == 4) { if (ps.CPrimitives > 2000 && occ == 0) g_faroHid++; else if (occ > 0) g_faroVis++; }   // voce 298
+            if (g_qEq[k] && occ > 0 && g_qKeepSer[k] == g_keepSerial && !g_keepProven) { g_keepProven = true; g_keepProvenSet++; }   // voce 330
             if (g_qEq[k] && !g_noEqZeroFix && ps.CPrimitives > 2000 && occ == 0)
             {   // voce 329: confronto «uguale» senza nessun punto uguale: non e' la profondita' che copre tutto
-                g_eqZero++; g_eqFailed = true;
+                g_eqZero++; g_eqFailed = true; g_eqBadSer = g_qKeepSer[k];   // voce 330: vale per quella copia
             }
             else if (ps.CPrimitives > 2000 && occ == 0 && !g_qNoDepth[k] && g_qSrc[k] != 4)
             {   // punti nella finestra ma nessun pixel oltre la profondita': solo se nell'ultimo fotogramma completo la nuvola si vedeva
@@ -983,7 +993,7 @@ static int GpuBegin(ID3D11DeviceContext* c, int sel = 0)
     c->End(g_qBeg[k]);
     if (g_qOcc[k]) c->Begin(g_qOcc[k]);
     if (g_qStat[k]) c->Begin(g_qStat[k]);
-    g_qSrc[k] = g_drawSrc; g_qSel[k] = sel; g_qNoDepth[k] = g_noDepth; g_qPts[k] = 0; g_qEq[k] = g_depthEqual && !g_noDepth;   // voce 329
+    g_qSrc[k] = g_drawSrc; g_qSel[k] = sel; g_qNoDepth[k] = g_noDepth; g_qPts[k] = 0; g_qEq[k] = g_depthEqual && !g_noDepth; g_qKeepSer[k] = g_keepSerial;   // voce 329, 330
     return k;
 }
 static void GpuEnd(ID3D11DeviceContext* c, int k)
@@ -1892,6 +1902,9 @@ static void KeepDepth()
 }
 static void KeepDepthFrom(ID3D11DeviceContext* ctx)
 {
+    // voce 330: copia gia' provata buona con la stessa camera e gli stessi blocchi: non la si sostituisce
+    if (!g_noKeepProven && !g_partial && g_keepProven && g_keepOk && g_keepFull && g_keepCamOk && g_hasRef
+        && memcmp(g_keepCam, g_refRaw, sizeof(g_keepCam)) == 0 && g_keepSig == ReadySig()) { g_keepProvenSkip++; return; }
     g_keepOk = false; g_keepCamOk = false;
     if (!g_fbDsv || !g_realDev) return;
     ID3D11Resource* r = nullptr; g_fbDsv->GetResource(&r);
@@ -1910,7 +1923,7 @@ static void KeepDepthFrom(ID3D11DeviceContext* ctx)
         if (SUCCEEDED(g_realDev->CreateTexture2D(&nd, nullptr, &g_keepTex)) && g_keepTex)
             if (FAILED(g_realDev->CreateDepthStencilView(g_keepTex, &vd, &g_keepDsv))) { g_keepTex->Release(); g_keepTex = nullptr; g_keepDsv = nullptr; }
     }
-    if (g_keepTex && g_keepDsv && d.MipLevels == 1 && d.ArraySize == 1) { ctx->CopyResource(g_keepTex, r); g_keepOk = true; g_keepCopies++; memcpy(g_keepCam, g_refRaw, sizeof(g_keepCam)); g_keepCamOk = g_hasRef; g_keepFull = !g_partial; if (!g_partial) g_keepSig = ReadySig(); }
+    if (g_keepTex && g_keepDsv && d.MipLevels == 1 && d.ArraySize == 1) { ctx->CopyResource(g_keepTex, r); g_keepOk = true; g_keepCopies++; g_keepSerial++; g_keepProven = false; memcpy(g_keepCam, g_refRaw, sizeof(g_keepCam)); g_keepCamOk = g_hasRef; g_keepFull = !g_partial; if (!g_partial) g_keepSig = ReadySig(); }
     if (!g_partial) ReprojKeep(ctx, r, d);   // voce 314: solo dai fotogrammi completi (nei parziali manca il resto)
     r->Release();
 }
@@ -3241,9 +3254,14 @@ static bool FallbackAtPresent(IDXGISwapChain* s, const DXGI_PRESENT_PARAMETERS* 
         if (g_eqFailed && g_keepCamOk)
         {   // voce 329: il confronto «uguale» con questa copia ha dato 0 pixel: per questa camera si usa il confronto normale
             g_eqFailed = false; memcpy(g_eqBadCam, g_keepCam, sizeof(g_eqBadCam)); g_eqBadOk = true;
-            if (g_ftOn) FT("E;uguale_senza_pixel;si_torna_alla_copia_normale_per_questa_camera");
+            if (g_ftOn) FT("E;uguale_senza_pixel;copia=%ld;copia_attuale=%ld;provata=%d", g_eqBadSer, g_keepSerial, g_keepProven ? 1 : 0);
+            if (g_seqAllow && !g_seqOn)
+            {   // voce 330: con le sequenze attive da Avanzate, si registrano le prossime 12 immagini (ordine dei disegni)
+                g_seqGen = g_viewGen; g_seqAt = QpcMs(); g_seqOn = true; g_seqLeft = 12; g_trArm = true; g_trDone = false;
+            }
         }
-        bool eqBad = !g_noEqZeroFix && g_eqBadOk && memcmp(g_eqBadCam, g_keepCam, sizeof(g_eqBadCam)) == 0;
+        // voce 330: lo 0 vale solo per la copia che l'ha dato (329: per tutta la camera)
+        bool eqBad = !g_noEqZeroFix && (g_noKeepProven ? (g_eqBadOk && memcmp(g_eqBadCam, g_keepCam, sizeof(g_eqBadCam)) == 0) : g_eqBadSer == g_keepSerial);
         if (eqBad) g_eqBadSkip++;
         else if (g_keepFull && g_keepCamOk && memcmp(g_keepCam, g_chainRaw, sizeof(g_keepCam)) == 0 && g_keepSig == ReadySig()) { g_depthEqual = true; eqUsed = true; g_keepEqDraws++; }
         else g_keepEqNo++;
@@ -3462,9 +3480,9 @@ extern "C" __declspec(dllexport) int PdShaderReport(char* msg, int cap)
         g_partMarker = g_partDirty = g_partScPresent = g_partKeepSkip = 0; g_cropFrames = 0; g_partialKeepDraws = 0; g_postDraws = 0; g_postLearn = 0; g_faroDraws = 0; g_faroFail = 0; g_faroVis = g_faroHid = g_faroDssUsed = 0; g_faroKept = 0; g_scenePartNoFaro = g_sceneFullNoFaro = 0; g_faroAlphaSkip = 0; g_faroCamOwn = g_faroCamPrev = 0; g_hoverSkip = g_bakRestores = g_bakLate = g_bakFail = 0; g_hoverFaroSkip = 0; g_otherTargetSkip = 0; g_faroNotMainSkip = 0; g_fastRetries = 0; g_wSkipped = 0; g_dupSigSkipped = 0;
         {   // voce 327
             size_t L3 = strlen(msg);
-            _snprintf_s(msg + L3, cap - L3, _TRUNCATE, "; 3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo: %s, %ld (non possibile %ld: camera, blocchi o copia diversi; con 0 pixel %ld, poi col confronto normale %ld)",
-                g_noKeepEqual ? "spento" : "acceso", g_keepEqDraws, g_keepEqNo, g_eqZero, g_eqBadSkip);
-            g_keepEqDraws = 0; g_keepEqNo = 0; g_eqZero = 0; g_eqBadSkip = 0;
+            _snprintf_s(msg + L3, cap - L3, _TRUNCATE, "; 3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo: %s, %ld (non possibile %ld: camera, blocchi o copia diversi; con 0 pixel %ld, poi col confronto normale %ld; copie provate buone %ld, tenute invece di ricopiare %ld)",
+                g_noKeepEqual ? "spento" : "acceso", g_keepEqDraws, g_keepEqNo, g_eqZero, g_eqBadSkip, g_keepProvenSet, g_keepProvenSkip);
+            g_keepEqDraws = 0; g_keepEqNo = 0; g_eqZero = 0; g_eqBadSkip = 0; g_keepProvenSet = 0; g_keepProvenSkip = 0;
         }
         {   // voce 306
             double tot = 0; for (int k = 0; k < 6; k++) tot += HkMs(g_hkT[k]);

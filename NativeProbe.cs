@@ -119,10 +119,13 @@ namespace PointDeviation
         private static void PdSetKeepEqual(int on) { PdLib.Get<D_PdSetKeepEqual>("PdSetKeepEqual")(on); }
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetKeepEqualZeroFix(int on);
         private static void PdSetKeepEqualZeroFix(int on) { PdLib.Get<D_PdSetKeepEqualZeroFix>("PdSetKeepEqualZeroFix")(on); }
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void D_PdSetKeepProven(int on);
+        private static void PdSetKeepProven(int on) { PdLib.Get<D_PdSetKeepProven>("PdSetKeepProven")(on); }
         private static bool _v324Missing;
         private static bool _v326Missing;
         private static bool _v327Missing;
         private static bool _v329Missing;
+        private static bool _v330Missing;
         private static bool _markerPending;
         private static string _goodSaved;
         private static int _goodTick;
@@ -442,7 +445,7 @@ namespace PointDeviation
                 }
                 _state = 0;
                 _ptAlphaMissing = _meshMissing = _meshTolMissing = _flatFixMissing = _flatFaroDepthMissing = _flatFaroKeepMissing = false;
-                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v322Missing = _v323Missing = _v324Missing = _v326Missing = _v327Missing = _v329Missing = false;
+                _flatFaroAlphaMissing = _flatFaroCameraMissing = _flatHoverFixMissing = _v304Missing = _v308Missing = _v314Missing = _v315Missing = _v316Missing = _v317Missing = _v321Missing = _v322Missing = _v323Missing = _v324Missing = _v326Missing = _v327Missing = _v329Missing = _v330Missing = false;
                 _flatFaroMissing = _flatPostMissing = _flatSimpleMissing = _flatMissing = false;
                 _meshSent = null; _meshAny = false; _shaderWasOn = false; _markerPending = false;
                 HybridServer.ResetNativeKeys();
@@ -571,6 +574,9 @@ namespace PointDeviation
                 if (!_v329Missing)
                     try { PdSetKeepEqualZeroFix(AdvancedSettings.Current.NoKeepEqualZeroFix ? 0 : 1); }
                     catch (EntryPointNotFoundException) { _v329Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetKeepEqualZeroFix: ricompilare la libreria nativa (voce 329)"); }
+                if (!_v330Missing)
+                    try { PdSetKeepProven(AdvancedSettings.Current.NoKeepProven ? 0 : 1); }
+                    catch (EntryPointNotFoundException) { _v330Missing = true; Log.Write("DirectX", "PdRender.dll senza PdSetKeepProven: ricompilare la libreria nativa (voce 330)"); }
                 GoodMatrixSave();
                 SendCamera(cam);
                 if (ShaderWanted) _markerPending = true;

@@ -304,6 +304,7 @@ namespace PointDeviation
         [DataMember] public bool NoFlatOtherTargetSkip;   // voce 324: spento = in pianta e sezione ignora il faro sulla texture di evidenziazione
         [DataMember] public bool NoFaroOnlyMain;   // voce 326: spento = in pianta e sezione nuvola al faro solo nella scena principale
         [DataMember] public bool NoKeepEqual;   // voce 327: spento = in 3D, interrotti con la nuvola solo dove si vedeva nel fotogramma completo
+        [DataMember] public bool NoKeepProven;   // voce 330: spento = la copia della profondita' si rifa' a ogni fotogramma completo anche se quella vecchia era provata buona
         [DataMember] public bool NoKeepEqualZeroFix;   // voce 329: spento = uno 0 col confronto «uguale» fa scattare la vecchia sicurezza (nuvola senza profondita')
         [DataMember] public bool DiagSequences;     // voce 322: spento = non registrare da solo le sequenze DirectX ogni 15 s
         [DataMember] public bool NoCamJumpLog;      // voce 319: spento = salti della vista scritti nel registro
@@ -380,7 +381,7 @@ namespace PointDeviation
     internal static class BuildInfo
     {
         /// <summary>Ultima voce di MODIFICHE.txt compresa in questa versione (da aggiornare a ogni voce).</summary>
-        public const int Change = 329;
+        public const int Change = 330;
 
         public static string Describe()
         {
