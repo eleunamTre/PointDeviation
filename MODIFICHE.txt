@@ -2375,3 +2375,19 @@ Ottava tornata (28/10/2026): octree
        secondi di lettura e triangoli scartati.
      - Opzione in Avanzate: «Analisi: scartare i triangoli lontani dalla nuvola e adattare la suddivisione ai modelli
        grandi» (acceso; spento = 330). Le distanze non cambiano. Va ricompilato il plugin (PdRender.dll non cambia).
+
+332) Analisi: Revit fermo durante la lettura della geometria (registro del 22/12: 9 s alle 11:58 con 1.492 elementi, 74 s
+     alle 12:09 con 4.724 elementi e i collegamenti).
+     - La lettura gira per forza sul thread di Revit (API). Per il segno delle distanze ogni triangolo viene girato verso
+       l'esterno del solido: sulle facce curve il verso si chiedeva a Revit per ogni triangolo (Face.Project e
+       ComputeNormal), migliaia di chiamate lente per tubi, ringhiere e superfici curve. Ora si chiede una volta per
+       faccia, sul triangolo piu' grande dei primi 16 (la triangolazione di una faccia ha un verso unico); il controllo
+       finale del verso sul solido intero (OrientOutward) resta.
+     - I triangoli dei collegamenti (gia' nelle coordinate del progetto, per la zona della nuvola) restano in memoria tra
+       un'analisi e l'altra: dalla seconda analisi con la stessa nuvola non si rileggono. Si rileggono se il collegamento
+       e' ricaricato (documento diverso) o spostato o se cambia la zona; al massimo 3 milioni di triangoli per
+       collegamento, un solo stato per collegamento.
+     - Riga [Analisi] «modello:»: collegamenti ripresi dalla memoria e facce curve con verso deciso una volta.
+     - Opzioni in Avanzate: «Analisi: verso dei triangoli delle facce curve deciso una volta per faccia» e «Analisi:
+       tenere in memoria i triangoli dei collegamenti tra un'analisi e l'altra» (accese; spente = 331). Le distanze non
+       cambiano. Va ricompilato il plugin (PdRender.dll non cambia).

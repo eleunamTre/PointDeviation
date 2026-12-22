@@ -22,6 +22,7 @@ namespace PointDeviation
             triangleCount = 0;
             linkCount = 0;
             LastLinkIds.Clear();   // voce 305
+            LinkCacheHits = 0; FaceOnce = 0;   // voce 332
 
             var opt = new Options
             {
@@ -80,14 +81,37 @@ namespace PointDeviation
 
                     Transform xf = li.GetTotalTransform();
 
-                    FilteredElementCollector lc = new FilteredElementCollector(linkDoc).WhereElementIsNotElementType();
-                    if (limit != null) lc = lc.WherePasses(new BoundingBoxIntersectsFilter(ToLinkOutline(limit, xf)));
-
                     int before = tris;
-                    foreach (Element le in lc)
+                    // voce 332: i collegamenti non cambiano durante la sessione: i loro triangoli (gia' nelle coordinate del
+                    // progetto, per questa zona) si tengono in memoria e la seconda analisi non li rilegge da Revit
+                    string key = LinkKey(linkDoc, xf, limit);
+                    LinkTris hit = null;
+                    if (!AdvancedSettings.Current.NoLinkTriCache) lock (_linkCache) { if (_linkCache.TryGetValue(key, out hit) && !ReferenceEquals(hit.Doc, linkDoc)) hit = null; }
+                    if (hit != null)
                     {
-                        int n = AddElement(le, opt, xf, verts);
-                        if (n > 0) { tris += n; elems++; }
+                        verts.AddRange(hit.Verts); tris += hit.Tris; elems += hit.Elems; LinkCacheHits++;
+                    }
+                    else
+                    {
+                        FilteredElementCollector lc = new FilteredElementCollector(linkDoc).WhereElementIsNotElementType();
+                        if (limit != null) lc = lc.WherePasses(new BoundingBoxIntersectsFilter(ToLinkOutline(limit, xf)));
+                        int vStart = verts.Count, eBefore = elems;
+                        foreach (Element le in lc)
+                        {
+                            int n = AddElement(le, opt, xf, verts);
+                            if (n > 0) { tris += n; elems++; }
+                        }
+                        if (!AdvancedSettings.Current.NoLinkTriCache && tris - before <= 3000000)
+                        {
+                            var arr = new double[verts.Count - vStart]; verts.CopyTo(vStart, arr, 0, arr.Length);
+                            lock (_linkCache)
+                            {
+                                // un solo stato per collegamento (si tolgono le zone vecchie dello stesso documento)
+                                var old = new List<string>(); foreach (var kv in _linkCache) if (ReferenceEquals(kv.Value.Doc, linkDoc) || kv.Value.Doc == null || !kv.Value.Doc.IsValidObject) old.Add(kv.Key);
+                                foreach (string k in old) _linkCache.Remove(k);
+                                _linkCache[key] = new LinkTris { Doc = linkDoc, Verts = arr, Tris = tris - before, Elems = elems - eBefore };
+                            }
+                        }
                     }
                     if (tris > before) { linkCount++; LastLinkIds.Add(li.Id.Value); }
                 }
@@ -100,6 +124,21 @@ namespace PointDeviation
             bool farCull = !AdvancedSettings.Current.NoAnalysisFarCull;
             double[] keep = farCull && limit != null ? new[] { limit.MinimumPoint.X, limit.MinimumPoint.Y, limit.MinimumPoint.Z, limit.MaximumPoint.X, limit.MaximumPoint.Y, limit.MaximumPoint.Z } : null;
             return new TriangleBvh(verts.ToArray(), tris, hostTris, keep, farCull);
+        }
+
+        // voce 332: triangoli dei collegamenti tenuti in memoria tra un'analisi e l'altra, e contatori per il registro
+        private sealed class LinkTris { public Document Doc; public double[] Verts; public int Tris, Elems; }
+        private static readonly Dictionary<string, LinkTris> _linkCache = new Dictionary<string, LinkTris>();
+        public static int LinkCacheHits, FaceOnce;
+        public static void ClearLinkCache() { lock (_linkCache) _linkCache.Clear(); }
+        private static string LinkKey(Document linkDoc, Transform xf, Outline limit)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append(linkDoc.PathName).Append('|').Append(linkDoc.Title).Append('|').Append(AdvancedSettings.Current.NoFaceNormalOnce ? 0 : 1);
+            System.Action<XYZ> add = p => sb.Append('|').Append(p.X.ToString("R")).Append(',').Append(p.Y.ToString("R")).Append(',').Append(p.Z.ToString("R"));
+            add(xf.Origin); add(xf.BasisX); add(xf.BasisY); add(xf.BasisZ);
+            if (limit != null) { add(limit.MinimumPoint); add(limit.MaximumPoint); }
+            return sb.ToString();
         }
 
         /// <summary>Bounding box del limite espresso nel sistema di coordinate del link (assi allineati al link).</summary>
@@ -214,10 +253,48 @@ namespace PointDeviation
                             try { planarNormal = planar.FaceNormal; } catch { }
                         }
 
+                        // voce 332: sulle facce curve la normale esterna si chiedeva a Revit per ogni triangolo (Project e
+                        // ComputeNormal: lento, e su modelli grandi teneva Revit fermo decine di secondi). La triangolazione
+                        // di una faccia ha un verso unico: si decide una volta sul triangolo piu' grande dei primi 16.
+                        int faceFlip = 0;   // 0 = da decidere per triangolo (come prima), 1 = non girare, 2 = girare
+                        if (planarNormal == null && !AdvancedSettings.Current.NoFaceNormalOnce && mesh.NumTriangles > 1)
+                        {
+                            int best = -1; double bestA = 0;
+                            for (int i = 0; i < mesh.NumTriangles && i < 16; i++)
+                            {
+                                MeshTriangle t = mesh.get_Triangle(i);
+                                double ar = (t.get_Vertex(1) - t.get_Vertex(0)).CrossProduct(t.get_Vertex(2) - t.get_Vertex(0)).GetLength();
+                                if (ar > bestA) { bestA = ar; best = i; }
+                            }
+                            if (best >= 0 && bestA > 1e-12)
+                            {
+                                MeshTriangle t = mesh.get_Triangle(best);
+                                XYZ a = t.get_Vertex(0), b = t.get_Vertex(1), c = t.get_Vertex(2);
+                                XYZ n = CurvedFaceNormal(face, a, b, c);
+                                if (n != null)
+                                {
+                                    if (xf != null) { a = xf.OfPoint(a); b = xf.OfPoint(b); c = xf.OfPoint(c); n = xf.OfVector(n); }
+                                    faceFlip = (b - a).CrossProduct(c - a).DotProduct(n) < 0.0 ? 2 : 1;
+                                    FaceOnce++;
+                                }
+                            }
+                        }
+
                         for (int i = 0; i < mesh.NumTriangles; i++)
                         {
                             MeshTriangle t = mesh.get_Triangle(i);
                             XYZ a = t.get_Vertex(0), b = t.get_Vertex(1), c = t.get_Vertex(2);
+
+                            if (faceFlip != 0)
+                            {
+                                if (xf != null) { a = xf.OfPoint(a); b = xf.OfPoint(b); c = xf.OfPoint(c); }
+                                if (faceFlip == 2) { XYZ tmp2 = b; b = c; c = tmp2; }
+                                verts.Add(a.X); verts.Add(a.Y); verts.Add(a.Z);
+                                verts.Add(b.X); verts.Add(b.Y); verts.Add(b.Z);
+                                verts.Add(c.X); verts.Add(c.Y); verts.Add(c.Z);
+                                count++;
+                                continue;
+                            }
 
                             XYZ outward = planarNormal ?? CurvedFaceNormal(face, a, b, c);
 

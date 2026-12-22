@@ -827,8 +827,9 @@ namespace PointDeviation
                 return false;
             }
 
-            Log.Write("Analisi", string.Format("modello: {0:N0} elementi ({6} collegamenti), {1:N0} triangoli, suddivisi in {2:N0} (lato massimo {3:F2} m); distanza massima {4:F0} mm; {5} processori; lettura della geometria {7:F1} s; triangoli fuori dalla zona della nuvola scartati {8:N0}",
-                elems, bvh.OriginalTriangles, bvh.TriangleCount, bvh.SplitEdgeFt * 0.3048, searchFt * 304.8, Environment.ProcessorCount, links, swGeo.Elapsed.TotalSeconds, bvh.FarDropped));
+            Log.Write("Analisi", string.Format("modello: {0:N0} elementi ({6} collegamenti), {1:N0} triangoli, suddivisi in {2:N0} (lato massimo {3:F2} m); distanza massima {4:F0} mm; {5} processori; lettura della geometria {7:F1} s (collegamenti ripresi dalla memoria {9}, facce curve con verso deciso una volta {10:N0}); triangoli fuori dalla zona della nuvola scartati {8:N0}",
+                elems, bvh.OriginalTriangles, bvh.TriangleCount, bvh.SplitEdgeFt * 0.3048, searchFt * 304.8, Environment.ProcessorCount, links, swGeo.Elapsed.TotalSeconds, bvh.FarDropped,
+                ModelMeshExtractor.LinkCacheHits, ModelMeshExtractor.FaceOnce));
             Status(string.Format(L.T("Calcolo distanze: {0:N0} elementi{1}, {2:N0} triangoli..."),
                 elems, links > 0 ? " (" + links + L.T(" link)") : "", tris));
 

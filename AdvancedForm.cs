@@ -27,6 +27,8 @@ namespace PointDeviation
         private readonly Label _profileInfo = new Label { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = UiTheme.Muted, Margin = new Padding(0, 6, 0, 4) };
         private readonly System.Windows.Forms.CheckBox _fullWait = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _farCull = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 331
+        private readonly System.Windows.Forms.CheckBox _faceOnce = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 332
+        private readonly System.Windows.Forms.CheckBox _linkCache = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 332
         private readonly System.Windows.Forms.CheckBox _holdView = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _fixedBudget = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _shader = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
@@ -356,6 +358,12 @@ namespace PointDeviation
             _farCull.Text = L.T("Analisi: scartare i triangoli lontani dalla nuvola e adattare la suddivisione ai modelli grandi");   // voce 331
             p.Controls.Add(_farCull);
             p.Controls.Add(Note(L.T("Acceso (consigliato): per il calcolo delle distanze si tengono solo i triangoli del modello e dei collegamenti che toccano la zona della nuvola allargata della distanza massima (gli altri non possono essere il più vicino), e il numero di pezzi in cui si dividono i triangoli grandi cresce con il modello. Con modelli grandi o collegamenti l'analisi era fino a 3 volte più lenta perché i triangoli grandi non si dividevano più. Le distanze non cambiano. Spento: come la 330.")));
+            _faceOnce.Text = L.T("Analisi: verso dei triangoli delle facce curve deciso una volta per faccia");   // voce 332
+            p.Controls.Add(_faceOnce);
+            p.Controls.Add(Note(L.T("Acceso (consigliato): per il segno delle distanze ogni triangolo deve guardare fuori dal solido. Sulle facce curve il plugin lo chiedeva a Revit per ogni triangolo, e con modelli grandi Revit restava fermo decine di secondi; ora lo chiede una volta per faccia (la triangolazione di una faccia ha un verso unico) e il controllo finale sul solido resta. Spento: come la 331.")));
+            _linkCache.Text = L.T("Analisi: tenere in memoria i triangoli dei collegamenti tra un'analisi e l'altra");
+            p.Controls.Add(_linkCache);
+            p.Controls.Add(Note(L.T("Acceso (consigliato): i collegamenti non cambiano durante la sessione, quindi dalla seconda analisi con la stessa nuvola i loro triangoli non si rileggono da Revit. Si rileggono se il collegamento viene ricaricato o spostato o se cambia la zona della nuvola. Usa memoria (circa 70 MB per milione di triangoli, al massimo 3 milioni per collegamento). Spento: come la 331.")));
             return p;
         }
 
@@ -398,6 +406,8 @@ namespace PointDeviation
             ShowProfile();
             _fullWait.Checked = a.AnalysisFullWait;
             _farCull.Checked = !a.NoAnalysisFarCull;
+            _faceOnce.Checked = !a.NoFaceNormalOnce;
+            _linkCache.Checked = !a.NoLinkTriCache;
             _holdView.Checked = a.HoldViewUntilReady;
             _uniform.Checked = a.UniformDetail;
             _fixedBudget.Checked = a.FixedBudget;
@@ -457,6 +467,8 @@ namespace PointDeviation
             }
             a.AnalysisFullWait = _fullWait.Checked;
             a.NoAnalysisFarCull = !_farCull.Checked;
+            a.NoFaceNormalOnce = !_faceOnce.Checked;
+            a.NoLinkTriCache = !_linkCache.Checked;
             a.HoldViewUntilReady = _holdView.Checked;
             a.UniformDetail = _uniform.Checked;
             a.FixedBudget = _fixedBudget.Checked;
