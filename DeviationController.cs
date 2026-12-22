@@ -814,15 +814,21 @@ namespace PointDeviation
 
             int elems, tris, links;
             Outline limit = data.GetOutline(searchFt);
-            TriangleBvh bvh = ModelMeshExtractor.Build(doc, view, sel, limit, s.IncludeLinks, out elems, out tris, out links);
+            // voce 331: la lettura della geometria gira sul thread di Revit; segnata per il registro dei blocchi e misurata
+            var swGeo = Stopwatch.StartNew();
+            Busy.Enter("analisi: lettura della geometria del modello");
+            TriangleBvh bvh;
+            try { bvh = ModelMeshExtractor.Build(doc, view, sel, limit, s.IncludeLinks, out elems, out tris, out links); }
+            finally { Busy.Leave(); }
+            swGeo.Stop();
             if (bvh == null)
             {
                 Status(L.T("Nessuna geometria di modello trovata nella zona della nuvola (controlla traslazione, vista attiva o selezione)."));
                 return false;
             }
 
-            Log.Write("Analisi", string.Format("modello: {0:N0} elementi, {1:N0} triangoli, suddivisi in {2:N0} (lato massimo {3:F2} m); distanza massima {4:F0} mm; {5} processori",
-                elems, bvh.OriginalTriangles, bvh.TriangleCount, bvh.SplitEdgeFt * 0.3048, searchFt * 304.8, Environment.ProcessorCount));
+            Log.Write("Analisi", string.Format("modello: {0:N0} elementi ({6} collegamenti), {1:N0} triangoli, suddivisi in {2:N0} (lato massimo {3:F2} m); distanza massima {4:F0} mm; {5} processori; lettura della geometria {7:F1} s; triangoli fuori dalla zona della nuvola scartati {8:N0}",
+                elems, bvh.OriginalTriangles, bvh.TriangleCount, bvh.SplitEdgeFt * 0.3048, searchFt * 304.8, Environment.ProcessorCount, links, swGeo.Elapsed.TotalSeconds, bvh.FarDropped));
             Status(string.Format(L.T("Calcolo distanze: {0:N0} elementi{1}, {2:N0} triangoli..."),
                 elems, links > 0 ? " (" + links + L.T(" link)") : "", tris));
 

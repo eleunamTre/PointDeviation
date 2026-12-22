@@ -252,6 +252,7 @@ namespace PointDeviation
         [DataMember] public int MemKeepSeconds = 60;
         /// <summary>Analisi: la finestra aspetta il calcolo di tutte le distanze (invece dei soli livelli principali).</summary>
         [DataMember] public bool AnalysisFullWait;
+        [DataMember] public bool NoAnalysisFarCull;   // voce 331: spento = analisi con tutti i triangoli e limite fisso di suddivisione
         /// <summary>Navigazione: resta la vista precedente finché la nuova non è pronta, poi cambio tutto insieme (voce 106).
         /// Spento (predefinito): il dettaglio compare man mano, zona per zona.</summary>
         [DataMember] public bool HoldViewUntilReady;
@@ -381,7 +382,7 @@ namespace PointDeviation
     internal static class BuildInfo
     {
         /// <summary>Ultima voce di MODIFICHE.txt compresa in questa versione (da aggiornare a ogni voce).</summary>
-        public const int Change = 330;
+        public const int Change = 331;
 
         public static string Describe()
         {

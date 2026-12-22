@@ -2359,3 +2359,19 @@ Ottava tornata (28/10/2026): octree
        ogni 0 si registrano le 12 immagini successive (ordine dei disegni, pulizie, copia della profondita').
      - Opzione in Avanzate: «In 3D: tenere la copia della profondita' gia' provata buona finche' camera e blocchi non
        cambiano» (acceso; spento = 329). Non sposta nuvola ne' modello. Vanno ricompilati plugin e PdRender.dll.
+
+331) Analisi piu' lenta con modelli grandi o collegamenti (registro del 22/12, change 330, «003_R_I_GE_A_Nuvola di punti»).
+     - 11:58: 1.492 elementi, 390.604 triangoli, suddivisi in 1.115.276 (lato massimo 0,76 m): calcolo 4,2 s, resto in
+       background 13 s. 12:09: 4.724 elementi, 1.850.506 triangoli, «suddivisi» in 1.847.305 con lato massimo 17.174 m:
+       calcolo 11,4 s, background 44 s. Con piu' triangoli del limite fisso (1.200.000) gia' prima di dividere, la
+       ricerca del lato cresceva fino al tetto e nessun triangolo si divideva: i triangoli grandi con riquadri enormi
+       rallentano tutta la ricerca del piu' vicino.
+     - Prima di ogni analisi Revit era fermo 9 s (11:58) e 74 s (12:09): e' la lettura della geometria del modello e dei
+       collegamenti sul thread di Revit, che il registro dei blocchi attribuiva a «fuori dal plugin».
+     - Ora: per le distanze si tengono solo i triangoli che toccano la zona della nuvola allargata della distanza massima
+       (gli altri non possono essere il piu' vicino entro quella distanza; la mesh per la profondita' resta intera), e il
+       limite di suddivisione cresce con il modello (1,5 volte i triangoli, al massimo 3 milioni). La lettura della
+       geometria e' segnata per il registro dei blocchi e misurata; la riga [Analisi] «modello:» riporta collegamenti,
+       secondi di lettura e triangoli scartati.
+     - Opzione in Avanzate: «Analisi: scartare i triangoli lontani dalla nuvola e adattare la suddivisione ai modelli
+       grandi» (acceso; spento = 330). Le distanze non cambiano. Va ricompilato il plugin (PdRender.dll non cambia).

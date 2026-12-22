@@ -35,10 +35,13 @@ namespace PointDeviation
         /// Si dividono a metà sul lato più lungo finché ogni lato non supera una lunghezza scelta in modo che il totale
         /// resti entro un limite di memoria. La superficie (e quindi ogni distanza e il suo segno) non cambia.
         /// </summary>
-        private static void Subdivide(ref double[] v, ref int count, ref bool[] link, out double edge)
+        private static void Subdivide(ref double[] v, ref int count, ref bool[] link, out double edge, bool scaleBudget)
         {
             edge = 0;
             if (count <= 0) return;
+            // voce 331: con modelli grandi (piu' triangoli del limite gia' prima di dividere) il limite fisso non bastava
+            // mai: il lato cresceva fino a 17 km e nessun triangolo si divideva. Il limite cresce con il modello (max 3 milioni).
+            int budget = scaleBudget ? (int)Math.Max(SplitBudget, Math.Min((long)count * 3 / 2, 3000000L)) : SplitBudget;
             // lato massimo: il più piccolo (da MinEdgeFt in su) per cui i pezzi, contati esattamente, restano nel limite.
             // (Una stima approssimata restava sotto il vero numero: si arrivava al tetto di sicurezza e i triangoli
             // rimasti restavano interi, con riquadri enormi che rallentavano tutta la ricerca.)
@@ -47,17 +50,17 @@ namespace PointDeviation
             {
                 double L2 = L * L;
                 long total = 0;
-                for (int t = 0; t < count && total <= SplitBudget; t++)
+                for (int t = 0; t < count && total <= budget; t++)
                 {
                     int o = t * 9;
                     total += Pieces(v[o], v[o + 1], v[o + 2], v[o + 3], v[o + 4], v[o + 5], v[o + 6], v[o + 7], v[o + 8], L2, 0);
                 }
-                if (total <= SplitBudget) break;
+                if (total <= budget) break;
                 L *= 1.2;
             }
             edge = L;
-            var outV = new List<double>(Math.Min(SplitBudget, count * 4) * 9);
-            var outL = link != null ? new List<bool>(Math.Min(SplitBudget, count * 4)) : null;   // voce 259
+            var outV = new List<double>(Math.Min(budget, count * 4) * 9);
+            var outL = link != null ? new List<bool>(Math.Min(budget, count * 4)) : null;   // voce 259
             var stack = new Stack<double[]>();
             for (int t = 0; t < count; t++)
             {
@@ -74,7 +77,7 @@ namespace PointDeviation
                     // lato più lungo: ab (0-1), bc (1-2), ca (2-0)
                     double lab = D2(q, 0, 1), lbc = D2(q, 1, 2), lca = D2(q, 2, 0);
                     double m = Math.Max(lab, Math.Max(lbc, lca));
-                    if (m <= L * L || outV.Count / 9 + stack.Count > SplitBudget * 3) { outV.AddRange(q); if (outL != null) outL.Add(lk); continue; }
+                    if (m <= L * L || outV.Count / 9 + stack.Count > budget * 3) { outV.AddRange(q); if (outL != null) outL.Add(lk); continue; }
                     int i0, i1, i2; // i0-i1 è il lato da dividere, i2 il vertice opposto
                     if (m == lab) { i0 = 0; i1 = 1; i2 = 2; } else if (m == lbc) { i0 = 1; i1 = 2; i2 = 0; } else { i0 = 2; i1 = 0; i2 = 1; }
                     double mx = (q[i0 * 3] + q[i1 * 3]) * 0.5, my = (q[i0 * 3 + 1] + q[i1 * 3 + 1]) * 0.5, mz = (q[i0 * 3 + 2] + q[i1 * 3 + 2]) * 0.5;
@@ -182,7 +185,10 @@ namespace PointDeviation
         public double[] DrawOrigin { get; private set; }
         private const int DrawMaxTriangles = 4000000;
 
-        public TriangleBvh(double[] vertices, int triangleCount, int linkFrom = int.MaxValue)
+        /// <summary>voce 331: triangoli scartati perche' interamente fuori dalla zona della nuvola (piu' la distanza massima).</summary>
+        public int FarDropped { get; private set; }
+
+        public TriangleBvh(double[] vertices, int triangleCount, int linkFrom = int.MaxValue, double[] keepBox = null, bool scaleBudget = false)
         {
             OriginalTriangles = triangleCount;
             if (triangleCount > 0 && triangleCount <= DrawMaxTriangles && vertices != null && vertices.Length >= triangleCount * 9)
@@ -194,6 +200,24 @@ namespace PointDeviation
                 for (int i = 0; i < f.Length; i += 3) { f[i] = (float)(vertices[i] - ox); f[i + 1] = (float)(vertices[i + 1] - oy); f[i + 2] = (float)(vertices[i + 2] - oz); }
                 DrawVerts = f; DrawOrigin = new[] { ox, oy, oz };
             }
+            if (keepBox != null && triangleCount > 0 && vertices != null)
+            {   // voce 331: per le distanze servono solo i triangoli che toccano la zona della nuvola allargata della distanza
+                // massima; gli altri non possono essere il piu' vicino entro la distanza massima (la mesh per la profondita'
+                // qui sopra resta intera)
+                int w = 0, dropped = 0, lf = linkFrom;
+                for (int t = 0; t < triangleCount; t++)
+                {
+                    int o = t * 9;
+                    double nx = Math.Min(vertices[o], Math.Min(vertices[o + 3], vertices[o + 6])), xx = Math.Max(vertices[o], Math.Max(vertices[o + 3], vertices[o + 6]));
+                    double ny = Math.Min(vertices[o + 1], Math.Min(vertices[o + 4], vertices[o + 7])), xy = Math.Max(vertices[o + 1], Math.Max(vertices[o + 4], vertices[o + 7]));
+                    double nz = Math.Min(vertices[o + 2], Math.Min(vertices[o + 5], vertices[o + 8])), xz = Math.Max(vertices[o + 2], Math.Max(vertices[o + 5], vertices[o + 8]));
+                    bool keep = xx >= keepBox[0] && nx <= keepBox[3] && xy >= keepBox[1] && ny <= keepBox[4] && xz >= keepBox[2] && nz <= keepBox[5];
+                    if (!keep) { dropped++; if (t < linkFrom && linkFrom != int.MaxValue) lf--; continue; }
+                    if (w != t) Array.Copy(vertices, o, vertices, w * 9, 9);
+                    w++;
+                }
+                if (w > 0) { triangleCount = w; linkFrom = lf; FarDropped = dropped; }
+            }
             bool[] link = null;
             if (linkFrom < triangleCount)
             {
@@ -201,7 +225,7 @@ namespace PointDeviation
                 for (int t = Math.Max(0, linkFrom); t < triangleCount; t++) link[t] = true;
             }
             double edge;
-            Subdivide(ref vertices, ref triangleCount, ref link, out edge);
+            Subdivide(ref vertices, ref triangleCount, ref link, out edge, scaleBudget);
             SplitEdgeFt = edge;
             _v = vertices;
             _n = new double[triangleCount * 3];

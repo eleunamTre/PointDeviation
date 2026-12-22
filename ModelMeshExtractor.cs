@@ -96,7 +96,10 @@ namespace PointDeviation
             elementCount = elems;
             triangleCount = tris;
             if (tris == 0) return null;
-            return new TriangleBvh(verts.ToArray(), tris, hostTris);
+            // voce 331: zona della nuvola allargata della distanza massima (limit), per scartare i triangoli lontani
+            bool farCull = !AdvancedSettings.Current.NoAnalysisFarCull;
+            double[] keep = farCull && limit != null ? new[] { limit.MinimumPoint.X, limit.MinimumPoint.Y, limit.MinimumPoint.Z, limit.MaximumPoint.X, limit.MaximumPoint.Y, limit.MaximumPoint.Z } : null;
+            return new TriangleBvh(verts.ToArray(), tris, hostTris, keep, farCull);
         }
 
         /// <summary>Bounding box del limite espresso nel sistema di coordinate del link (assi allineati al link).</summary>

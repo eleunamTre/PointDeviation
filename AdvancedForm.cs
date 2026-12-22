@@ -26,6 +26,7 @@ namespace PointDeviation
         private readonly ComboBox _profile = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
         private readonly Label _profileInfo = new Label { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = UiTheme.Muted, Margin = new Padding(0, 6, 0, 4) };
         private readonly System.Windows.Forms.CheckBox _fullWait = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
+        private readonly System.Windows.Forms.CheckBox _farCull = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };   // voce 331
         private readonly System.Windows.Forms.CheckBox _holdView = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _fixedBudget = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
         private readonly System.Windows.Forms.CheckBox _shader = new System.Windows.Forms.CheckBox { AutoSize = true, Margin = new Padding(0, 16, 0, 0) };
@@ -352,6 +353,9 @@ namespace PointDeviation
             _fullWait.Text = L.T("Analisi: aspetta il calcolo completo delle distanze");
             p.Controls.Add(_fullWait);
             p.Controls.Add(Note(L.T("Spento (consigliato): la finestra si chiude quando sono pronti i livelli principali (circa un terzo del tempo) e il dettaglio fine si completa in background. Acceso: si aspetta tutto, poi ogni zoom è pronto e la percentuale di punti vicini al modello è esatta.")));
+            _farCull.Text = L.T("Analisi: scartare i triangoli lontani dalla nuvola e adattare la suddivisione ai modelli grandi");   // voce 331
+            p.Controls.Add(_farCull);
+            p.Controls.Add(Note(L.T("Acceso (consigliato): per il calcolo delle distanze si tengono solo i triangoli del modello e dei collegamenti che toccano la zona della nuvola allargata della distanza massima (gli altri non possono essere il più vicino), e il numero di pezzi in cui si dividono i triangoli grandi cresce con il modello. Con modelli grandi o collegamenti l'analisi era fino a 3 volte più lenta perché i triangoli grandi non si dividevano più. Le distanze non cambiano. Spento: come la 330.")));
             return p;
         }
 
@@ -393,6 +397,7 @@ namespace PointDeviation
             _profile.SelectedIndex = (int)a.Profile;
             ShowProfile();
             _fullWait.Checked = a.AnalysisFullWait;
+            _farCull.Checked = !a.NoAnalysisFarCull;
             _holdView.Checked = a.HoldViewUntilReady;
             _uniform.Checked = a.UniformDetail;
             _fixedBudget.Checked = a.FixedBudget;
@@ -451,6 +456,7 @@ namespace PointDeviation
                 a.MemKeepSeconds = (int)_memKeep.Value;
             }
             a.AnalysisFullWait = _fullWait.Checked;
+            a.NoAnalysisFarCull = !_farCull.Checked;
             a.HoldViewUntilReady = _holdView.Checked;
             a.UniformDetail = _uniform.Checked;
             a.FixedBudget = _fixedBudget.Checked;
