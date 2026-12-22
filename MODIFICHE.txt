@@ -2391,3 +2391,9 @@ Ottava tornata (28/10/2026): octree
      - Opzioni in Avanzate: «Analisi: verso dei triangoli delle facce curve deciso una volta per faccia» e «Analisi:
        tenere in memoria i triangoli dei collegamenti tra un'analisi e l'altra» (accese; spente = 331). Le distanze non
        cambiano. Va ricompilato il plugin (PdRender.dll non cambia).
+
+333) Analisi, garanzia sul verso delle facce curve della 332: il verso si controlla su tre triangoli della faccia (il piu'
+     grande, il primo e l'ultimo); se non sono d'accordo o uno non si puo' calcolare, quella faccia torna al controllo
+     per ogni triangolo come prima della 332. Cosi' il segno delle distanze resta identico anche se Revit triangolasse una
+     faccia con versi misti. Riga [Analisi] «modello:»: facce controllate triangolo per triangolo perche' i campioni non
+     erano d'accordo. Stessa opzione della 332. Va ricompilato il plugin (PdRender.dll non cambia).

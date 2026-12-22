@@ -22,7 +22,7 @@ namespace PointDeviation
             triangleCount = 0;
             linkCount = 0;
             LastLinkIds.Clear();   // voce 305
-            LinkCacheHits = 0; FaceOnce = 0;   // voce 332
+            LinkCacheHits = 0; FaceOnce = 0; FaceMixed = 0;   // voce 332, 333
 
             var opt = new Options
             {
@@ -129,7 +129,7 @@ namespace PointDeviation
         // voce 332: triangoli dei collegamenti tenuti in memoria tra un'analisi e l'altra, e contatori per il registro
         private sealed class LinkTris { public Document Doc; public double[] Verts; public int Tris, Elems; }
         private static readonly Dictionary<string, LinkTris> _linkCache = new Dictionary<string, LinkTris>();
-        public static int LinkCacheHits, FaceOnce;
+        public static int LinkCacheHits, FaceOnce, FaceMixed;
         public static void ClearLinkCache() { lock (_linkCache) _linkCache.Clear(); }
         private static string LinkKey(Document linkDoc, Transform xf, Outline limit)
         {
@@ -268,15 +268,23 @@ namespace PointDeviation
                             }
                             if (best >= 0 && bestA > 1e-12)
                             {
-                                MeshTriangle t = mesh.get_Triangle(best);
-                                XYZ a = t.get_Vertex(0), b = t.get_Vertex(1), c = t.get_Vertex(2);
-                                XYZ n = CurvedFaceNormal(face, a, b, c);
-                                if (n != null)
+                                // voce 333: il verso si controlla sul triangolo piu' grande, sul primo e sull'ultimo; se non sono
+                                // d'accordo (o uno non si puo' calcolare) la faccia torna al controllo per ogni triangolo
+                                int[] probe = { best, 0, mesh.NumTriangles - 1 };
+                                int agreed = 0, vote = 0;
+                                foreach (int pi in probe)
                                 {
+                                    MeshTriangle t = mesh.get_Triangle(pi);
+                                    XYZ a = t.get_Vertex(0), b = t.get_Vertex(1), c = t.get_Vertex(2);
+                                    if ((b - a).CrossProduct(c - a).GetLength() <= 1e-12) { agreed = -1; break; }
+                                    XYZ n = CurvedFaceNormal(face, a, b, c);
+                                    if (n == null) { agreed = -1; break; }
                                     if (xf != null) { a = xf.OfPoint(a); b = xf.OfPoint(b); c = xf.OfPoint(c); n = xf.OfVector(n); }
-                                    faceFlip = (b - a).CrossProduct(c - a).DotProduct(n) < 0.0 ? 2 : 1;
-                                    FaceOnce++;
+                                    int v = (b - a).CrossProduct(c - a).DotProduct(n) < 0.0 ? 2 : 1;
+                                    if (vote == 0) vote = v; else if (v != vote) { agreed = -1; break; }
+                                    agreed++;
                                 }
+                                if (agreed > 0) { faceFlip = vote; FaceOnce++; } else FaceMixed++;
                             }
                         }
 
